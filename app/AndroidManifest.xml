@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
 
+    <queries>
+        <package android:name="com.android.incallui" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -28,8 +32,8 @@
         <receiver
             android:name=".WatchLiveDismissReceiver"
             android:exported="false" />
-        <activity
-            android:name=".DonateActivity"
+        <receiver
+            android:name=".IconImportCancelReceiver"
             android:exported="false" />
         <activity
             android:name=".GuideActivity"

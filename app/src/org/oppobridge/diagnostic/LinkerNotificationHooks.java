@@ -1,6 +1,8 @@
 package org.oppobridge.diagnostic;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
@@ -9,6 +11,8 @@ import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
 import java.lang.reflect.Method;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Experimental cross-device notification gates for the real OPPO Linker ("OPPO 互联") app.
@@ -39,6 +43,7 @@ final class LinkerNotificationHooks {
     private static final ThreadLocal<String> OUTBOUND_DECISION = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> OUTBOUND_MASTER_FORCED = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> OUTBOUND_EXPERIMENT = new ThreadLocal<>();
+    private static final Map<String, Bitmap> ICON_CACHE = new HashMap<>();
 
     private LinkerNotificationHooks() {
     }
@@ -48,12 +53,13 @@ final class LinkerNotificationHooks {
             Class<?> owner = Class.forName(MANAGER, false, cl);
             hookAppEnable(module, owner);
             hookShow(module, owner);
+            hookNotificationIcon(module, owner);
             hookMasterEnable(module, cl);
             hookOutboundMaster(module, cl);
             hookOutboundAppEnable(module, cl);
             hookOutboundPosted(module, cl);
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] notification hooks installed process=" + process
-                    + " inbound=3 outbound=3", null);
+                    + " inbound=4 outbound=3", null);
         } catch (Throwable error) {
             WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook installation failed safely", error);
         }
@@ -154,6 +160,50 @@ final class LinkerNotificationHooks {
     }
 
     // ---- reverse direction: local OPPO notification -> OPPO's iPhone relay agent ----
+
+    /**
+     * Optional custom notification icon pack. Only the large app icon returned by
+     * getNotificationLargeIcon(Context, appId) is replaced; OPPO's status-bar icon and all other
+     * notification content stay native. Identifiers without an imported icon fall through.
+     */
+    private static void hookNotificationIcon(XposedModule module, Class<?> owner) {
+        try {
+            Method method = owner.getDeclaredMethod("getNotificationLargeIcon", Context.class, String.class);
+            method.setAccessible(true);
+            module.hook(method).intercept(chain -> {
+                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
+                String appId = chain.getArg(1) instanceof String ? (String) chain.getArg(1) : null;
+                Bitmap custom = customIcon(context, appId);
+                if (custom != null) return custom;
+                return chain.proceed();
+            });
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getNotificationLargeIcon", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getNotificationLargeIcon", error);
+        }
+    }
+
+    private static Bitmap customIcon(Context context, String appId) {
+        if (context == null || appId == null || appId.isEmpty()) return null;
+        try {
+            Bundle result = context.getContentResolver().call(BRIDGE, "get_icon_pack_icon", appId, null);
+            if (result == null) return null;
+            byte[] png = result.getByteArray("png");
+            if (png == null || png.length == 0) return null;
+            String key = appId + "@" + result.getLong("revision", 0L);
+            synchronized (ICON_CACHE) {
+                Bitmap cached = ICON_CACHE.get(key);
+                if (cached != null && !cached.isRecycled()) return cached;
+                Bitmap decoded = BitmapFactory.decodeByteArray(png, 0, png.length);
+                if (decoded == null) return null;
+                if (ICON_CACHE.size() >= 32) ICON_CACHE.clear();
+                ICON_CACHE.put(key, decoded);
+                return decoded;
+            }
+        } catch (Throwable error) {
+            return null;
+        }
+    }
 
     private static void hookOutboundMaster(XposedModule module, ClassLoader cl) {
         try {

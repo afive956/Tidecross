@@ -22,14 +22,16 @@ import java.util.Set;
  * OPPO Health's :transport process. It is intentionally not a generic file or SQLite provider.
  *
  * Reads of the snapshot and config writes are allowed only to this app's own UID. Reports/config
- * reads from the hook are allowed only to OPPO Health's UID. Exported=true is therefore paired
- * with a runtime caller check on every call() method; unknown methods return null.
+ * reads and the optional notification icon lookup from the hooks are allowed only to OPPO Health,
+ * OPPO Linker and InCallUI UIDs. Exported=true is therefore paired with a runtime caller check on
+ * every call() method; unknown methods return null.
  */
 public final class BridgeProvider extends ContentProvider {
     static final String AUTHORITY = WatchGuard.AUTHORITY;
     static final String PREFS = "oppowatch_bridge_guard";
     private static final String TARGET_PACKAGE = "com.heytap.health";
     private static final String LINKER_PACKAGE = "com.oplus.linker";
+    private static final String INCALLUI_PACKAGE = "com.android.incallui";
     static final Object LOCK = new Object();
     private static final int MAX_EVENTS = 120;
 
@@ -44,11 +46,11 @@ public final class BridgeProvider extends ContentProvider {
         return context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    private int targetUid() {
+    private int uidOf(String packageName) {
         Context context = getContext();
         if (context == null) return -1;
         try {
-            return context.getPackageManager().getPackageUid(TARGET_PACKAGE, 0);
+            return context.getPackageManager().getPackageUid(packageName, 0);
         } catch (Throwable error) {
             return -1;
         }
@@ -59,18 +61,13 @@ public final class BridgeProvider extends ContentProvider {
     }
 
     private void requireTargetUid() {
-        int target = targetUid();
         int caller = Binder.getCallingUid();
-        boolean health = target >= 0 && caller == target;
-        boolean linker = false;
-        Context context = getContext();
-        if (!health && context != null) {
-            try {
-                linker = caller == context.getPackageManager().getPackageUid(LINKER_PACKAGE, 0);
-            } catch (Throwable ignored) {
-            }
+        if (caller == uidOf(TARGET_PACKAGE)
+                || caller == uidOf(LINKER_PACKAGE)
+                || caller == uidOf(INCALLUI_PACKAGE)) {
+            return;
         }
-        if (!health && !linker) throw new SecurityException("OPPO Health / OPPO Linker hooks only");
+        throw new SecurityException("OPPO Health / OPPO Linker / InCallUI hooks only");
     }
 
     private JSONArray loadEvents(SharedPreferences p) {
@@ -136,6 +133,8 @@ public final class BridgeProvider extends ContentProvider {
                             prefs().getBoolean("notification_unlock", false));
                     out.putBoolean("outbound_unlock",
                             prefs().getBoolean("outbound_unlock", false));
+                    out.putBoolean("call_guard_enabled",
+                            prefs().getBoolean("call_guard_enabled", false));
                     putPolicyFields(prefs(), out);
                     return out;
                 }
@@ -270,6 +269,7 @@ public final class BridgeProvider extends ContentProvider {
                         out.putLong("retry_dispatched", p.getLong("retry_dispatched", 0L));
                         out.putBoolean("auto_reconnect", p.getBoolean("auto_reconnect", true));
                         out.putBoolean("watch_live_enabled", p.getBoolean(WatchLiveNotifier.PREF_ENABLED, false));
+                        out.putBoolean("call_guard_enabled", p.getBoolean("call_guard_enabled", false));
                         out.putBoolean("notification_unlock", p.getBoolean("notification_unlock", false));
                         out.putBoolean("outbound_unlock", p.getBoolean("outbound_unlock", false));
                         out.putLong("total_retries", p.getLong("total_retries", 0L));
@@ -307,6 +307,16 @@ public final class BridgeProvider extends ContentProvider {
                     }
                     Bundle out = new Bundle();
                     out.putBoolean("watch_live_enabled", enabled);
+                    return out;
+                }
+                case "set_call_guard_enabled": {
+                    requireOwnUid();
+                    boolean enabled = extras != null && extras.getBoolean("enabled", false);
+                    synchronized (LOCK) {
+                        prefs().edit().putBoolean("call_guard_enabled", enabled).apply();
+                    }
+                    Bundle out = new Bundle();
+                    out.putBoolean("call_guard_enabled", enabled);
                     return out;
                 }
                 case "set_notification_unlock": {
@@ -399,6 +409,14 @@ public final class BridgeProvider extends ContentProvider {
                     Bundle out = new Bundle();
                     out.putBoolean("ok", true);
                     out.putBoolean("allowed", allowed);
+                    return out;
+                }
+                case "get_icon_pack_icon": {
+                    requireTargetUid();
+                    Bundle out = new Bundle();
+                    out.putLong("revision", TideIconPack.revision(getContext()));
+                    byte[] bytes = TideIconPack.readIconBytes(getContext(), arg);
+                    if (bytes != null) out.putByteArray("png", bytes);
                     return out;
                 }
                 default:

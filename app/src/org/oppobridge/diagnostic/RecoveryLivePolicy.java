@@ -1,25 +1,26 @@
 package org.oppobridge.diagnostic;
 
 /**
- * Pure policy for the opt-in Apple Watch recovery live update. No Android types live here so the
- * decision table can be checked without touching the device or manufacturing a watch disconnect.
+ * Pure policy for the opt-in Apple Watch connection live update. No Android types live here so
+ * the decision table can be checked without touching the device or manufacturing a disconnect.
+ *
+ * The class keeps its historical name, but now covers the whole real disconnect cycle: the
+ * initial "已断开" state, optional automatic retries and a user-initiated connection attempt.
  */
 final class RecoveryLivePolicy {
     private RecoveryLivePolicy() {
     }
 
     /**
-     * Only a real recovery window is eligible: the watch was connected before, the user left
-     * automatic reconnection enabled, and the guard is waiting for or performing a reconnect.
-     * Connected/idle, initial pairing, permanent pairing rejection and an exhausted retry budget
-     * are not ongoing recovery activities and must not occupy Live Updates.
+     * A previously connected watch is eligible for the entire disconnected/connecting window.
+     *
+     * Auto-reconnect being off, pairing rejection or an exhausted retry budget must not hide a
+     * real disconnection: those are exactly the states in which the user most needs to know the
+     * watch is still disconnected. The Live Update ends when the watch actually connects again.
+     * Initial pairing (never connected) and connected/idle states are not eligible.
      */
-    static boolean shouldDisplay(String state, boolean autoReconnect, int attempts, int maxAttempts,
-                                 String reason, long lastConnectedAt) {
-        if (lastConnectedAt <= 0L || !autoReconnect) return false;
-        if (reason != null && reason.startsWith("pairing_rejected")) return false;
-        if ("DISCONNECTED".equals(state)) return attempts >= 0 && attempts < maxAttempts;
-        if ("CONNECTING".equals(state)) return attempts >= 0 && attempts <= maxAttempts;
-        return false;
+    static boolean shouldDisplay(String state, long lastConnectedAt) {
+        if (lastConnectedAt <= 0L) return false;
+        return "DISCONNECTED".equals(state) || "CONNECTING".equals(state);
     }
 }

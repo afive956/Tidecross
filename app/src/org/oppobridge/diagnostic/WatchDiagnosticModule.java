@@ -12,7 +12,8 @@ import java.lang.reflect.Modifier;
 import java.util.List;
 
 /**
- * Read-only OPPO Health / Apple Watch diagnostic module.
+ * Independent libxposed module for Tidecross: OPPO Health Apple Watch guard hooks, OPPO Linker
+ * notification gates and the native-number iPhone call guard.
  *
  * This is an independently written reimplementation informed by observed behavior; it is not a
  * formal clean-room process because the original project's source was studied for analysis.
@@ -27,6 +28,7 @@ public final class WatchDiagnosticModule extends XposedModule {
     private static final String TAG = "OPPOWatchBridge";
     private static final String TARGET_PACKAGE = "com.heytap.health";
     private static final String LINKER_PACKAGE = "com.oplus.linker";
+    private static final String INCALLUI_PACKAGE = "com.android.incallui";
     private static volatile WatchDiagnosticModule instance;
     private int installed;
     private int missed;
@@ -41,6 +43,11 @@ public final class WatchDiagnosticModule extends XposedModule {
             if (LINKER_PACKAGE.equals(param.getPackageName())) {
                 emit("module loaded package=" + LINKER_PACKAGE + " process=" + process);
                 LinkerNotificationHooks.install(this, cl, process);
+                return;
+            }
+            if (INCALLUI_PACKAGE.equals(param.getPackageName())) {
+                emit("module loaded package=" + INCALLUI_PACKAGE + " process=" + process);
+                CallGuardHooks.install(this, cl, process);
                 return;
             }
             if (!TARGET_PACKAGE.equals(param.getPackageName())) return;

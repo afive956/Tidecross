@@ -3,13 +3,17 @@ package org.oppobridge.diagnostic;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -28,7 +32,52 @@ import android.widget.Switch;
  * the activity can additionally request the platform cross-window backdrop blur.
  */
 final class TideVisuals {
+    static final String UI_PREFS = "tidecross_ui_prefs";
+    static final String PREF_THEME = "theme_mode";
+    static final String THEME_SYSTEM = "system";
+    static final String THEME_LIGHT = "light";
+    static final String THEME_DARK = "dark";
+
     private TideVisuals() {}
+
+    static String themeMode(Context context) {
+        return context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+                .getString(PREF_THEME, THEME_SYSTEM);
+    }
+
+    /** Theme preference (system / light / dark) shared by the dashboard and the guide pages. */
+    static boolean resolveDark(Context context) {
+        String mode = themeMode(context);
+        if (THEME_DARK.equals(mode)) return true;
+        if (THEME_LIGHT.equals(mode)) return false;
+        return (context.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /**
+     * Edge-to-edge system bars for a normal daily-use app: keep the gesture pill visible,
+     * transparent navigation bar with no forced scrim, and let the system pick light or dark
+     * bar icons from the app's own theme.
+     */
+    static void styleSystemBars(android.app.Activity activity, boolean dark) {
+        try {
+            android.view.Window window = activity.getWindow();
+            window.setDecorFitsSystemWindows(false);
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setNavigationBarDividerColor(Color.TRANSPARENT);
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+            android.view.WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int lightBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     static float dp(Context context, float value) {
         return value * context.getResources().getDisplayMetrics().density;
@@ -69,6 +118,22 @@ final class TideVisuals {
         sw.setThumbTintList(thumb);
     }
 
+    /** Custom pill buttons should not carry the Material default elevation shadow. */
+    static void flattenButtons(View root) {
+        if (root == null) return;
+        if (root instanceof android.widget.Button) {
+            root.setStateListAnimator(null);
+            root.setElevation(0f);
+            root.setTranslationZ(0f);
+        }
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                flattenButtons(group.getChildAt(i));
+            }
+        }
+    }
+
     /** Translucent rounded surface with a bright rim, soft sheen and no bitmap capture. */
     static final class GlassDrawable extends Drawable {
         private final Context context;
@@ -79,10 +144,13 @@ final class TideVisuals {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint depth = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint snapshotPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
         private final RectF rect = new RectF();
-        private final RectF outer = new RectF();
+        private final RectF rim = new RectF();
         private Bitmap snapshot;
+        private BitmapShader snapshotShader;
+        private float radiusPx, rimRadiusPx, strokeWidth;
         private int lastWidth = -1, lastHeight = -1;
         private int drawableAlpha = 255;
 
@@ -98,6 +166,7 @@ final class TideVisuals {
             this.strength = strength;
             fill.setStyle(Paint.Style.FILL);
             sheen.setStyle(Paint.Style.FILL);
+            depth.setStyle(Paint.Style.FILL);
             stroke.setStyle(Paint.Style.STROKE);
         }
 
@@ -115,9 +184,10 @@ final class TideVisuals {
             if (w == lastWidth && h == lastHeight) return;
             lastWidth = w;
             lastHeight = h;
-            float inset = dp(context, 0.65f);
+            float inset = dp(context, 0.75f);
             rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
-            outer.set(b);
+            if (rect.width() <= 0 || rect.height() <= 0) return;
+            radiusPx = Math.max(0f, dp(context, radiusDp) - inset);
             int[] colors;
             if (tint != 0) {
                 int base = dark ? 70 : 44;
@@ -139,13 +209,33 @@ final class TideVisuals {
                     new int[]{Color.argb(scaled(dark ? 34 : 84), 255, 255, 255), Color.argb(0, 255, 255, 255)},
                     new float[]{0f, 1f}, Shader.TileMode.CLAMP));
             float rimStrength = 0.55f + 0.45f * Math.min(1f, strength);
-            int high = alphaColor(Color.WHITE, Math.round((dark ? 118 : 224) * rimStrength));
-            int low = dark ? alphaColor(Color.rgb(196, 235, 255), Math.round(25 * rimStrength))
-                    : alphaColor(Color.WHITE, Math.round(72 * rimStrength));
-            int middle = alphaColor(Color.WHITE, Math.round((dark ? 52 : 112) * rimStrength));
-            stroke.setStrokeWidth(dp(context, 1.05f));
+            int high = alphaColor(Color.WHITE, Math.round((dark ? 108 : 205) * rimStrength));
+            int low = dark ? alphaColor(Color.rgb(196, 235, 255), Math.round(22 * rimStrength))
+                    : alphaColor(Color.WHITE, Math.round(56 * rimStrength));
+            int middle = alphaColor(Color.WHITE, Math.round((dark ? 44 : 88) * rimStrength));
+            strokeWidth = dp(context, 1.0f);
+            stroke.setStrokeWidth(strokeWidth);
+            rim.set(rect);
+            rim.inset(strokeWidth / 2f, strokeWidth / 2f);
+            rimRadiusPx = Math.max(0f, radiusPx - strokeWidth / 2f);
             stroke.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
                     new int[]{high, middle, low}, new float[]{0f, 0.46f, 1f}, Shader.TileMode.CLAMP));
+            depth.setShader(new LinearGradient(rect.left, rect.top, rect.left, rect.bottom,
+                    new int[]{Color.argb(0, 8, 24, 42), Color.argb(0, 8, 24, 42),
+                            Color.argb(scaled(dark ? 26 : 10), 8, 24, 42)},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            if (snapshot != null && !snapshot.isRecycled()) {
+                if (snapshotShader == null) {
+                    snapshotShader = new BitmapShader(snapshot, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                }
+                Matrix matrix = new Matrix();
+                matrix.setScale(rect.width() / snapshot.getWidth(), rect.height() / snapshot.getHeight());
+                matrix.postTranslate(rect.left, rect.top);
+                snapshotShader.setLocalMatrix(matrix);
+                snapshotPaint.setShader(snapshotShader);
+            } else {
+                snapshotPaint.setShader(null);
+            }
         }
 
         private int scaled(int alpha) {
@@ -156,22 +246,18 @@ final class TideVisuals {
         public void draw(Canvas canvas) {
             rebuild();
             if (rect.isEmpty()) return;
-            float r = dp(context, radiusDp);
-            if (snapshot != null && !snapshot.isRecycled()) {
-                canvas.save();
-                Path clip = new Path();
-                clip.addRoundRect(outer, r, r, Path.Direction.CW);
-                canvas.clipPath(clip);
+            if (snapshot != null && !snapshot.isRecycled() && snapshotPaint.getShader() != null) {
                 snapshotPaint.setAlpha(drawableAlpha);
-                canvas.drawBitmap(snapshot, null, outer, snapshotPaint);
-                canvas.restore();
+                canvas.drawRoundRect(rect, radiusPx, radiusPx, snapshotPaint);
             }
             fill.setAlpha(drawableAlpha);
+            depth.setAlpha(drawableAlpha);
             sheen.setAlpha(drawableAlpha);
             stroke.setAlpha(drawableAlpha);
-            canvas.drawRoundRect(rect, r, r, fill);
-            canvas.drawRoundRect(rect, r, r, sheen);
-            canvas.drawRoundRect(rect, r, r, stroke);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, fill);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, depth);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, sheen);
+            canvas.drawRoundRect(rim, rimRadiusPx, rimRadiusPx, stroke);
         }
 
         /** Owns the supplied low-resolution blurred snapshot; the previous one is recycled. */
@@ -179,12 +265,20 @@ final class TideVisuals {
             if (snapshot == next) return;
             if (snapshot != null && !snapshot.isRecycled()) snapshot.recycle();
             snapshot = next;
+            snapshotShader = next == null ? null
+                    : new BitmapShader(next, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            lastWidth = -1;
+            lastHeight = -1;
             invalidateSelf();
         }
 
         void releaseSnapshot() {
             if (snapshot != null && !snapshot.isRecycled()) snapshot.recycle();
             snapshot = null;
+            snapshotShader = null;
+            lastWidth = -1;
+            lastHeight = -1;
+            invalidateSelf();
         }
 
         @Override
@@ -202,7 +296,9 @@ final class TideVisuals {
         public void setColorFilter(ColorFilter colorFilter) {
             fill.setColorFilter(colorFilter);
             sheen.setColorFilter(colorFilter);
+            depth.setColorFilter(colorFilter);
             stroke.setColorFilter(colorFilter);
+            snapshotPaint.setColorFilter(colorFilter);
             invalidateSelf();
         }
 
@@ -214,6 +310,7 @@ final class TideVisuals {
 
     /** Saturated glass hero with a moving-tide curve motif. */
     static final class HeroDrawable extends Drawable {
+        private static final float RADIUS_DP = 30f;
         private final Context context;
         private final int start, end;
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
@@ -221,7 +318,11 @@ final class TideVisuals {
         private final Paint waves = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+        private final Paint mask = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
         private final RectF rect = new RectF();
+        private final RectF rim = new RectF();
+        private float radiusPx, rimRadiusPx, strokeWidth;
+        private int drawableAlpha = 255;
         private int lastWidth = -1, lastHeight = -1;
 
         HeroDrawable(Context context, int start, int end) {
@@ -231,6 +332,9 @@ final class TideVisuals {
             waves.setStyle(Paint.Style.STROKE);
             waves.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStyle(Paint.Style.STROKE);
+            mask.setStyle(Paint.Style.FILL);
+            mask.setColor(Color.BLACK);
+            mask.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
         }
 
         @Override
@@ -245,7 +349,11 @@ final class TideVisuals {
             if (w <= 0 || h <= 0 || (w == lastWidth && h == lastHeight)) return;
             lastWidth = w;
             lastHeight = h;
-            rect.set(getBounds());
+            float inset = dp(context, 0.5f);
+            rect.set(getBounds().left + inset, getBounds().top + inset,
+                    getBounds().right - inset, getBounds().bottom - inset);
+            if (rect.width() <= 0 || rect.height() <= 0) return;
+            radiusPx = Math.max(0f, dp(context, RADIUS_DP) - inset);
             fill.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
                     new int[]{start, end}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
             glow.setShader(new RadialGradient(rect.left + w * 0.9f, rect.top + h * 0.05f, w * 0.8f,
@@ -254,7 +362,11 @@ final class TideVisuals {
             sheen.setShader(new LinearGradient(rect.left, rect.top, rect.left + w * 0.45f, rect.top + h,
                     new int[]{Color.argb(57, 255, 255, 255), Color.argb(0, 255, 255, 255)},
                     new float[]{0f, 1f}, Shader.TileMode.CLAMP));
-            stroke.setStrokeWidth(dp(context, 1.15f));
+            strokeWidth = dp(context, 1.1f);
+            stroke.setStrokeWidth(strokeWidth);
+            rim.set(rect);
+            rim.inset(strokeWidth / 2f, strokeWidth / 2f);
+            rimRadiusPx = Math.max(0f, radiusPx - strokeWidth / 2f);
             stroke.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
                     new int[]{Color.argb(200, 255, 255, 255), Color.argb(68, 255, 255, 255),
                             Color.argb(35, 255, 255, 255)},
@@ -265,16 +377,17 @@ final class TideVisuals {
         public void draw(Canvas canvas) {
             rebuild();
             if (rect.isEmpty()) return;
-            float r = dp(context, 30f);
-            canvas.save();
-            Path clip = new Path();
-            clip.addRoundRect(rect, r, r, Path.Direction.CW);
-            canvas.clipPath(clip);
-            canvas.drawRect(rect, fill);
-            canvas.drawRect(rect, glow);
-            canvas.drawRect(rect, sheen);
+            fill.setAlpha(drawableAlpha);
+            glow.setAlpha(drawableAlpha);
+            sheen.setAlpha(drawableAlpha);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, fill);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, glow);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, sheen);
             float w = rect.width(), h = rect.height();
             waves.setStrokeWidth(dp(context, 1.25f));
+            // Draw the wave motif into a layer, then keep only the pixels inside the
+            // anti-aliased rounded silhouette (clipPath is not anti-aliased on this canvas).
+            int layer = canvas.saveLayer(rect, null);
             for (int i = 0; i < 4; i++) {
                 float shift = i * dp(context, 14f);
                 Path p = new Path();
@@ -285,17 +398,23 @@ final class TideVisuals {
                 waves.setColor(Color.argb(66 - i * 12, 255, 255, 255));
                 canvas.drawPath(p, waves);
             }
-            canvas.restore();
-            canvas.drawRoundRect(rect, r, r, stroke);
+            mask.setAlpha(drawableAlpha);
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, mask);
+            canvas.restoreToCount(layer);
+            stroke.setAlpha(drawableAlpha);
+            canvas.drawRoundRect(rim, rimRadiusPx, rimRadiusPx, stroke);
         }
 
         @Override
         public void getOutline(android.graphics.Outline outline) {
-            outline.setRoundRect(getBounds(), dp(context, 30f));
+            outline.setRoundRect(getBounds(), dp(context, RADIUS_DP));
         }
 
         @Override
-        public void setAlpha(int alpha) {}
+        public void setAlpha(int alpha) {
+            drawableAlpha = alpha;
+            invalidateSelf();
+        }
 
         @Override
         public void setColorFilter(ColorFilter colorFilter) {}
@@ -316,12 +435,18 @@ final class TideVisuals {
         private final boolean translucent;
 
         Backdrop(Context context, boolean dark, boolean translucent) {
+            this(context, dark, translucent, true);
+        }
+
+        Backdrop(Context context, boolean dark, boolean translucent, boolean blur) {
             super(context);
             this.dark = dark;
             this.translucent = translucent;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            setRenderEffect(RenderEffect.createBlurEffect(dp(context, 38f), dp(context, 38f),
-                    Shader.TileMode.CLAMP));
+            if (blur) {
+                setRenderEffect(RenderEffect.createBlurEffect(dp(context, 38f), dp(context, 38f),
+                        Shader.TileMode.CLAMP));
+            }
         }
 
         private void blob(Canvas canvas, int width, int height, float cx, float cy, float radius, int color, int alpha) {

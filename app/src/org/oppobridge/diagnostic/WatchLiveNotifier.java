@@ -17,7 +17,7 @@ import android.os.SystemClock;
  * Only enabled by an explicit user switch. It never invents a disconnect or a recovery state:
  * every publish is driven by report_state() arriving from the OPPO Health hook. The notification
  * is refreshed from the guard heartbeat and automatically expires if that heartbeat disappears.
- * A user dismissal is remembered for the rest of the recovery episode and is never immediately
+ * A user dismissal is remembered for the rest of the disconnect episode and is never immediately
  * reposted. All callers hold BridgeProvider.LOCK.
  */
 final class WatchLiveNotifier {
@@ -30,9 +30,11 @@ final class WatchLiveNotifier {
     static final String PREF_SIGNATURE = "watch_live_last_signature";
     static final String PREF_LAST_POST = "watch_live_last_post_elapsed";
     static final String ACTION_DISMISSED = "org.oppobridge.diagnostic.action.WATCH_LIVE_DISMISSED";
+    static final String ACTION_STOP_AUTO = "org.oppobridge.diagnostic.action.WATCH_LIVE_STOP_AUTO";
     static final String EXTRA_SESSION = "watch_live_session";
 
     static final String SHORT_TEXT = "恢复中";
+    static final String SHORT_TEXT_DISCONNECTED = "已断开";
     static final long TIMEOUT_MS = 45000L;
     private static final long HEARTBEAT_TOUCH_MS = 10000L;
 
@@ -45,7 +47,7 @@ final class WatchLiveNotifier {
         boolean enabled = p.getBoolean(PREF_ENABLED, false);
         long session = p.getLong(PREF_SESSION, 0L);
         if (!enabled) {
-            if (session != 0L) stopLocked(context, p);
+            stopIfNeeded(context, p);
             return;
         }
 
@@ -54,15 +56,14 @@ final class WatchLiveNotifier {
         int attempts = p.getInt("attempts", 0);
         String reason = p.getString("reason", "");
         long lastConnectedAt = p.getLong("last_connected_at", 0L);
-        boolean ongoingRecovery = RecoveryLivePolicy.shouldDisplay(state, autoReconnect, attempts,
-                WatchGuard.MAX_ATTEMPTS, reason, lastConnectedAt);
-        if (!ongoingRecovery) {
-            if (session != 0L) stopLocked(context, p);
+        boolean disconnectedWindow = RecoveryLivePolicy.shouldDisplay(state, lastConnectedAt);
+        if (!disconnectedWindow) {
+            stopIfNeeded(context, p);
             return;
         }
         if (!NativeLiveNotifications.isPlatformCapable()
                 || !NativeLiveNotifications.canPostPromoted(context)) {
-            if (session != 0L) stopLocked(context, p);
+            stopIfNeeded(context, p);
             return;
         }
 
@@ -92,7 +93,8 @@ final class WatchLiveNotifier {
             return;
         }
 
-        String signature = state + ":" + attempts;
+        boolean pairingRejected = reason != null && reason.startsWith("pairing_rejected");
+        String signature = state + ":" + attempts + ":" + autoReconnect + ":" + pairingRejected;
         boolean sameContent = signature.equals(p.getString(PREF_SIGNATURE, ""));
         boolean heartbeatDue = lastPost == 0L || elapsed < lastPost
                 || elapsed - lastPost >= HEARTBEAT_TOUCH_MS;
@@ -101,7 +103,7 @@ final class WatchLiveNotifier {
         try {
             NotificationManager nm = context.getSystemService(NotificationManager.class);
             if (nm == null) return;
-            Notification notification = build(context, p, state, attempts, session);
+            Notification notification = build(context, state, attempts, autoReconnect, reason, session);
             nm.notify(ID, notification);
             long after = SystemClock.elapsedRealtime();
             p.edit().putString(PREF_SIGNATURE, signature)
@@ -113,27 +115,42 @@ final class WatchLiveNotifier {
         }
     }
 
-    private static Notification build(Context context, SharedPreferences p, String state, int attempts,
-                                      long session) throws Exception {
+    private static Notification build(Context context, String state, int attempts,
+                                      boolean autoReconnect, String reason, long session) throws Exception {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) throw new IllegalStateException("notifications unavailable");
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "汐渡 · Apple Watch 恢复实况",
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "汐渡 · Apple Watch 连接实况",
                 NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("仅在用户开启且 Apple Watch 真实处于自动恢复时显示的原生实时通知。");
+        channel.setDescription("仅在用户开启且 Apple Watch 真实断开或恢复连接时显示的原生实时通知。");
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
 
         int statIcon = context.getResources().getIdentifier("ic_stat_tidecross", "drawable", context.getPackageName());
         if (statIcon == 0) statIcon = android.R.drawable.stat_notify_sync;
         int max = WatchGuard.MAX_ATTEMPTS;
-        String title = "Apple Watch 正在恢复连接";
+        boolean connecting = "CONNECTING".equals(state);
+        boolean pairingRejected = reason != null && reason.startsWith("pairing_rejected");
+        String title;
         String text;
-        if ("CONNECTING".equals(state)) {
+        String shortText;
+        if (connecting) {
+            title = "Apple Watch 正在恢复连接";
+            shortText = SHORT_TEXT;
             text = attempts > 0
                     ? "OPPO 原生重连进行中 · 已尝试 " + attempts + " / " + max + " 次"
                     : "OPPO 原生连接进行中 · 正在等待结果";
         } else {
-            text = "等待 OPPO 原生重连 · 已尝试 " + attempts + " / " + max + " 次";
+            title = "Apple Watch 已断开";
+            shortText = SHORT_TEXT_DISCONNECTED;
+            if (pairingRejected) {
+                text = "OPPO 报告配对异常 · 本轮不再自动重试";
+            } else if (!autoReconnect) {
+                text = "自动重连已关闭 · 重新连上后自动收起";
+            } else if (attempts >= max) {
+                text = "自动重试已用完 · 重新连上后自动收起";
+            } else {
+                text = "等待 OPPO 原生重连 · 已尝试 " + attempts + " / " + max + " 次";
+            }
         }
 
         Intent open = new Intent(context, DiagnosticActivity.class);
@@ -144,6 +161,11 @@ final class WatchLiveNotifier {
                 .setAction(ACTION_DISMISSED)
                 .putExtra(EXTRA_SESSION, session);
         PendingIntent delete = PendingIntent.getBroadcast(context, ID, dismissed,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent stopAuto = new Intent(context, WatchLiveDismissReceiver.class)
+                .setAction(ACTION_STOP_AUTO)
+                .putExtra(EXTRA_SESSION, session);
+        PendingIntent stopAutoIntent = PendingIntent.getBroadcast(context, ID + 1, stopAuto,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Notification.Builder builder = new Notification.Builder(context, CHANNEL)
@@ -161,6 +183,10 @@ final class WatchLiveNotifier {
                 .setContentIntent(tap)
                 .setDeleteIntent(delete)
                 .setTimeoutAfter(TIMEOUT_MS);
+        if (autoReconnect) {
+            builder.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(context, statIcon), "关闭自动重连", stopAutoIntent).build());
+        }
 
         Object progressStyle = Class.forName("android.app.Notification$ProgressStyle")
                 .getConstructor().newInstance();
@@ -168,9 +194,19 @@ final class WatchLiveNotifier {
         invoke(progressStyle, "setStyledByProgress", boolean.class, false);
         invoke(progressStyle, "setProgressTrackerIcon", Icon.class, Icon.createWithResource(context, statIcon));
         builder.setStyle((Notification.Style) progressStyle);
-        invoke(builder, "setShortCriticalText", String.class, SHORT_TEXT);
+        invoke(builder, "setShortCriticalText", String.class, shortText);
         invoke(builder, "setRequestPromotedOngoing", boolean.class, true);
         return builder.build();
+    }
+
+    /**
+     * Clear a session and the visible notification. Also removes an orphaned notification left
+     * behind by an app update or process death when the persisted session is already zero.
+     */
+    private static void stopIfNeeded(Context context, SharedPreferences p) {
+        boolean sessionActive = p.getLong(PREF_SESSION, 0L) != 0L;
+        boolean notificationActive = NativeLiveNotifications.hasActive(context, ID);
+        if (sessionActive || notificationActive) stopLocked(context, p);
     }
 
     /** Clear the current recovery session before cancelling so our own deleteIntent is harmless. */
@@ -200,6 +236,20 @@ final class WatchLiveNotifier {
                 if (nm != null && NativeLiveNotifications.hasActive(context, ID)) nm.cancel(ID);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    /**
+     * The notification action is a deliberate request to stop this recovery from the Live Update.
+     * It turns off the same "auto reconnect" setting the user would toggle in the app.
+     */
+    static void onStopAuto(Context context, long session) {
+        if (context == null || session <= 0L) return;
+        synchronized (BridgeProvider.LOCK) {
+            SharedPreferences p = context.getSharedPreferences(BridgeProvider.PREFS, Context.MODE_PRIVATE);
+            if (p.getLong(PREF_SESSION, 0L) != session) return;
+            p.edit().putBoolean("auto_reconnect", false).apply();
+            refreshLocked(context, p);
         }
     }
 
