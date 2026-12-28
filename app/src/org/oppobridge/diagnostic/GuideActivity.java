@@ -84,6 +84,8 @@ public final class GuideActivity extends Activity {
                             "Enable Tidecross for OPPO Health and OPPO Linker; call guard also needs Phone (com.android.incallui). After changing scopes, let LSPosed reload the apps; do not force-stop them to refresh the module.")},
                     {L("什么时候重新检查", "When to re-check"), L("重启、更新 OPPO 应用、超级省电或清理后台后若功能失效，先检查作用域和后台权限，再打开一次 OPPO 健康。",
                             "After a reboot, OPPO app update, Super Power Saving or background cleaning, re-check the scopes and background permissions, then open OPPO Health once.")},
+                    {L("可选 Root 守护", "Optional root guard"), L("设置页「Root 守护」可开启：每分钟轻量检查 OPPO 健康/互联进程与心跳，异常时用 root 重新拉起；不持有唤醒锁，也不常驻 Java 进程。首次开启需 root 授权，通话中会延后，不会重启手机、切换蓝牙或清除数据。",
+                            "Settings → Root guard is optional: a light once-a-minute check of the OPPO Health/Linker process and heartbeat, restarting with root only when needed. No wake lock and no Java daemon. First use asks for root; actions defer during calls and never reboot, toggle Bluetooth or clear data.")},
                     {L("尽量不要做", "Avoid"), L("不要强行停止 OPPO 健康/互联，不要清除它们的数据；不需要为了保活反复重启手机。",
                             "Do not force-stop OPPO Health/Linker or clear their data; no need to reboot for keep-alive.")}
             };

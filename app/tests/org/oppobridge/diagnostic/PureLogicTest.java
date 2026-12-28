@@ -219,8 +219,10 @@ public final class PureLogicTest {
         check("iphone link future unkguardNown", "UNKNOWN".equals(
                 TideGuardMonitor.iphoneLinkState(true, guardNow + 1000L, true, guardNow)));
 
-        // iPhone reconnect guard: bounded budget and backoff table (5s, 15s, 30s, 60s, 120s, 300s).
-        check("iphone guard max attempts", TideGuardMonitor.IPHONE_MAX_ATTEMPTS == 8);
+        // iPhone reconnect guard: no hard attempt cap; backoff table (5s, 15s, 30s, 60s, 120s, 300s).
+        check("iphone retry needs auto", !TideGuardMonitor.shouldRetryIphone(false, true));
+        check("iphone retry needs device", !TideGuardMonitor.shouldRetryIphone(true, false));
+        check("iphone retry stays armed", TideGuardMonitor.shouldRetryIphone(true, true));
         check("iphone backoff 0", TideGuardMonitor.iphoneBackoffMs(0) == 5000L);
         check("iphone backoff 1", TideGuardMonitor.iphoneBackoffMs(1) == 15000L);
         check("iphone backoff 2", TideGuardMonitor.iphoneBackoffMs(2) == 30000L);
@@ -228,7 +230,22 @@ public final class PureLogicTest {
         check("iphone backoff 4", TideGuardMonitor.iphoneBackoffMs(4) == 120000L);
         check("iphone backoff 5", TideGuardMonitor.iphoneBackoffMs(5) == 300000L);
         check("iphone backoff capped", TideGuardMonitor.iphoneBackoffMs(9) == 300000L);
+        check("iphone backoff beyond old cap", TideGuardMonitor.iphoneBackoffMs(1000) == 300000L);
         check("iphone attempt timeout", TideGuardMonitor.IPHONE_ATTEMPT_TIMEOUT_MS == 45000L);
+
+        String rootScript = TideRootGuard.buildScript();
+        check("root guard poll interval", rootScript.contains("INTERVAL=60"));
+        check("root guard linker heartbeat",
+                rootScript.contains("tidecross_guard_linker.heartbeat"));
+        check("root guard health heartbeat",
+                rootScript.contains("tidecross_guard_health.heartbeat"));
+        check("root guard linker external heartbeat",
+                rootScript.contains("/storage/emulated/0/Android/data/com.oplus.linker/files/tidecross_guard_linker.heartbeat"));
+        check("root guard health external heartbeat",
+                rootScript.contains("/storage/emulated/0/Android/data/com.heytap.health/files/tidecross_guard_health.heartbeat"));
+        check("root guard skips calls", rootScript.contains("in_call"));
+        check("root guard never toggles bluetooth", !rootScript.contains("svc bluetooth"));
+        check("root guard never reboots", !rootScript.contains("reboot"));
 
         System.out.println("TOTAL passed=" + passed + " failed=" + failed);
         if (failed != 0) System.exit(1);

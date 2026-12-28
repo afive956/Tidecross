@@ -92,7 +92,7 @@ final class TideUpdateDownloader {
             conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", "Tidecross-Update/1.2.7 (Android)");
+            conn.setRequestProperty("User-Agent", "Tidecross-Update/1.2.8 (Android)");
             conn.setRequestProperty("Accept", "application/octet-stream");
             int code = conn.getResponseCode();
             if (code != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + code);

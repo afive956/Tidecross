@@ -70,6 +70,7 @@ final class WatchGuard {
     private static void tick() {
         try {
             ensureContext();
+            if (hostContext != null) TideGuardHeartbeat.write(hostContext, "com.heytap.health");
             long now = SystemClock.elapsedRealtime();
             if (!configReadOk || now - configReadAt > 5000L) readConfig();
             String current = state;

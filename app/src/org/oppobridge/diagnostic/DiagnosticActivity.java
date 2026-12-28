@@ -64,8 +64,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.2.7";
-    private static final int BUILD_NUMBER = 37;
+    private static final String VERSION_LABEL = "v1.2.8";
+    private static final int BUILD_NUMBER = 38;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String[] HOOK_PACKAGES = {
@@ -2453,19 +2453,16 @@ public final class DiagnosticActivity extends Activity {
             start = Color.rgb(8, 184, 154); end = Color.rgb(29, 107, 222);
         } else if (TideGuardMonitor.STATE_CONNECTING.equals(raw)) {
             title = tr("iPhone 正在重连…", "Reconnecting to iPhone…");
-            detail = tr("OPPO 互联正在发起连接 · 第 " + Math.max(1, attempts) + " / "
-                    + TideGuardMonitor.IPHONE_MAX_ATTEMPTS + " 次 · 最近上报 ",
-                    "OPPO Linker is reconnecting · attempt " + Math.max(1, attempts) + " / "
-                            + TideGuardMonitor.IPHONE_MAX_ATTEMPTS + " · last report ") + ago(age);
+            detail = tr("OPPO 互联正在发起连接 · 第 " + Math.max(1, attempts)
+                    + " 次 · 最近上报 ",
+                    "OPPO Linker is reconnecting · attempt " + Math.max(1, attempts)
+                            + " · last report ") + ago(age);
             start = Color.rgb(248, 159, 52); end = Color.rgb(232, 96, 71);
         } else if (TideGuardMonitor.STATE_DISCONNECTED.equals(resolved)) {
-            if (attempts >= TideGuardMonitor.IPHONE_MAX_ATTEMPTS) {
-                title = tr("iPhone 未连接 · 已达重试上限", "iPhone not connected · retries exhausted");
-                detail = tr("请检查 OPPO 互联与 iPhone 蓝牙状态 · 最近上报 ", "Check OPPO Linker and iPhone Bluetooth · last report ") + ago(age);
-            } else if (s.iphoneAutoReconnect) {
+            if (s.iphoneAutoReconnect) {
                 title = tr("iPhone 已断开 · 自动重连接管", "iPhone disconnected · auto-reconnecting");
-                detail = tr("连续重试 ", "Retries ") + attempts + " / " + TideGuardMonitor.IPHONE_MAX_ATTEMPTS
-                        + tr(" · 最近上报 ", " · last report ") + ago(age);
+                detail = tr("自动重连会持续尝试 · 最近上报 ", "Auto-reconnect keeps trying · last report ")
+                        + ago(age);
             } else {
                 title = tr("iPhone 未连接", "iPhone not connected");
                 detail = tr("自动重连已关闭 · 最近上报 ", "Auto-reconnect is off · last report ") + ago(age);
@@ -2497,13 +2494,11 @@ public final class DiagnosticActivity extends Activity {
 
     private String iphoneLinkLabel(Snapshot s) {
         String raw = "";
-        int attempts = 0;
         long time = 0L;
         try {
             JSONObject record = new JSONObject(s.iphoneLinkJson);
             raw = record.optString("state", "");
             time = record.optLong("time", 0L);
-            attempts = record.optInt("attempts", 0);
         } catch (Throwable ignored) {
         }
         long now = System.currentTimeMillis();
@@ -2513,7 +2508,6 @@ public final class DiagnosticActivity extends Activity {
         if (TideGuardMonitor.STATE_STALE.equals(state)) return tr("iPhone 连接状态待确认", "iPhone connection status pending");
         if (TideGuardMonitor.STATE_UNKNOWN.equals(state)) return tr("iPhone 连接：等待 OPPO 互联上报", "iPhone connection: waiting for OPPO Linker");
         if (TideGuardMonitor.STATE_CONNECTING.equals(raw)) return tr("iPhone 正在重连…", "Reconnecting to iPhone…");
-        if (attempts >= TideGuardMonitor.IPHONE_MAX_ATTEMPTS) return tr("iPhone 未连接 · 已达重试上限", "iPhone not connected · retries exhausted");
         if (s.iphoneAutoReconnect) return tr("iPhone 已断开 · 等待自动重连", "iPhone disconnected · auto-reconnect pending");
         return tr("iPhone 未连接", "iPhone not connected");
     }
@@ -2752,6 +2746,10 @@ public final class DiagnosticActivity extends Activity {
             e.detail = legacyDetail(e.detail);
             if ("notification".equals(category)) {
                 if (!"in".equals(e.category) && !"out".equals(e.category)) continue;
+            } else if (category != null && category.contains("|")) {
+                boolean wanted = false;
+                for (String c : category.split("\\|")) if (c.equals(e.category)) wanted = true;
+                if (!wanted) continue;
             } else if (category != null && !category.equals(e.category)) continue;
             result.add(e);
         }
@@ -3060,6 +3058,11 @@ public final class DiagnosticActivity extends Activity {
         handler.removeCallbacks(poller);
         handler.post(poller);
         scheduleDockRefresh();
+        if (TideRootGuard.isEnabled(this) && !TideRootGuard.busy()) {
+            TideRootGuard.refreshAsync(this, () -> runOnUiThread(() -> {
+                if (resumed && currentTab == 3) renderCurrent(true);
+            }));
+        }
     }
 
     @Override
@@ -3172,11 +3175,19 @@ public final class DiagnosticActivity extends Activity {
 
         v2Section("快捷开关", "Quick controls");
         LinearLayout quick = card();
-        quick.addView(switchRow(tr("自动重连", "Auto-reconnect"),
-                tr("Apple Watch 断开后，由 OPPO 健康自动重连", "Let OPPO Health reconnect the watch after a drop"),
+        quick.addView(switchRow(tr("Apple Watch 断线自动重连", "Apple Watch auto-reconnect"),
+                tr("断开后先等待 5 秒，再由 OPPO 健康发起重连，最多 8 次", "After a drop, wait 5s then let OPPO Health reconnect, up to 8 times"),
                 s.autoReconnect, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     setFlag("set_auto_reconnect", checked);
+                    renderCurrent(true);
+                }));
+        addDivider(quick);
+        quick.addView(switchRow(tr("iPhone 断线自动重连", "iPhone auto-reconnect"),
+                tr("断开后等待 5 秒，由 OPPO 互联发起重连，并持续自动重试", "After a drop, wait 5s then let OPPO Linker reconnect and keep retrying"),
+                s.iphoneAutoReconnect, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    setFlag("set_iphone_auto_reconnect", checked);
                     renderCurrent(true);
                 }));
         addDivider(quick);
@@ -3221,10 +3232,10 @@ public final class DiagnosticActivity extends Activity {
 
         v2Section("最近动态", "Recent activity");
         LinearLayout recent = card();
-        List<Event> watchEvents = events(s, "watch", 5);
+        List<Event> watchEvents = events(s, "watch|iphone", 5);
         if (watchEvents.isEmpty()) {
-            emptyState(recent, tr("暂无动态。触发一次 Apple Watch 连接变化后会出现在这里。",
-                    "No activity yet. Watch connection changes will appear here."));
+            emptyState(recent, tr("暂无动态。触发一次 Apple Watch 或 iPhone 连接变化后会出现在这里。",
+                    "No activity yet. Watch or iPhone connection changes will appear here."));
         } else {
             addEvents(recent, watchEvents);
         }
@@ -3234,7 +3245,7 @@ public final class DiagnosticActivity extends Activity {
     private void v2Watch(Snapshot s) {
         v2Hero(s);
 
-        v2Section("自动重连", "Auto-reconnect");
+        v2Section("Apple Watch 断线自动重连", "Apple Watch auto-reconnect");
         LinearLayout guard = card();
         guard.addView(switchRow(tr("断线后自动重连", "Reconnect after a drop"),
                 tr("断开后先等待 5 秒，让 OPPO 尝试自行恢复；若未恢复，再由 OPPO 健康发起重连，最多 8 次。",
@@ -3322,14 +3333,26 @@ public final class DiagnosticActivity extends Activity {
         addInfoRow(iphoneGuard, tr("最近上报", "Last report"),
                 linkTime > 0L ? ago(System.currentTimeMillis() - linkTime) : tr("尚未上报", "No report yet"), sub);
         addDivider(iphoneGuard);
-        iphoneGuard.addView(switchRow(tr("断线自动重连", "Auto-reconnect after a drop"),
-                tr("断开后等待 5 秒，由 OPPO 互联发起重连，最多 8 次", "After a drop, wait 5s then let OPPO Linker reconnect, up to 8 times"),
+        iphoneGuard.addView(switchRow(tr("iPhone 断线自动重连", "iPhone auto-reconnect"),
+                tr("断开后等待 5 秒，由 OPPO 互联发起重连，并持续自动重试", "After a drop, wait 5s then let OPPO Linker reconnect and keep retrying"),
                 s.iphoneAutoReconnect, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     setFlag("set_iphone_auto_reconnect", checked);
                     renderCurrent(true);
                 }));
         content.addView(iphoneGuard);
+
+        v2Section("iPhone 连接记录", "iPhone connection history");
+        LinearLayout iphoneHistory = card();
+        List<Event> iphoneEvents = events(s, "iphone", 24);
+        if (iphoneEvents.isEmpty()) {
+            emptyState(iphoneHistory, tr("还没有连接记录。iPhone 断开或重连后会出现在这里。",
+                    "No connection history yet. iPhone disconnects and reconnects will appear here."));
+        } else {
+            addEvents(iphoneHistory, iphoneEvents);
+            iphoneHistory.addView(textView(tr("仅显示最近 24 条。", "Showing the latest 24."), 12, sub, false), margins(2, 8, 2, 4));
+        }
+        content.addView(iphoneHistory);
 
         v2Section("通知放行", "Notification access");
         LinearLayout official = card();
@@ -3656,9 +3679,138 @@ public final class DiagnosticActivity extends Activity {
     }
 
 
+    private LinearLayout v2RootGuardCard() {
+        LinearLayout c = card();
+        boolean enabled = TideRootGuard.isEnabled(this);
+        long now = System.currentTimeMillis();
+        String status;
+        int color;
+        if (!enabled) {
+            status = tr("未开启", "Off");
+            color = sub;
+        } else if (TideRootGuard.busy() || !TideRootGuard.checked()) {
+            status = tr("检查中…", "Checking…");
+            color = sub;
+        } else if (TideRootGuard.rootDenied()) {
+            status = tr("root 不可用", "Root unavailable");
+            color = orange;
+        } else if (TideRootGuard.running()) {
+            status = tr("运行中", "Running") + " · PID " + TideRootGuard.pid();
+            color = green;
+        } else {
+            status = tr("未运行", "Not running");
+            color = orange;
+        }
+        addInfoRow(c, tr("运行状态", "Status"), status, color);
+        addDivider(c);
+        long checkedAt = TideRootGuard.lastCheckAt();
+        addInfoRow(c, tr("最近检查", "Last check"),
+                checkedAt > 0L ? ago(Math.max(0L, now - checkedAt)) : tr("尚未检查", "Not yet"), sub);
+        addDivider(c);
+        c.addView(switchRow(tr("Root 守护", "Root guard"),
+                tr("首次开启需授权 root；每分钟轻量检查，进程消失或 5 分钟无心跳时重新拉起。",
+                        "Root access is requested on first enable; a light once-a-minute check restarts a missing process or one without a heartbeat for 5 minutes."),
+                enabled, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    if (checked) {
+                        updatingSwitch = true;
+                        buttonView.setChecked(false);
+                        updatingSwitch = false;
+                        showTideDialog(tr("开启 Root 守护？", "Enable root guard?"),
+                                tr("开启后，Root 守护会在 OPPO 健康或 OPPO 互联进程消失、或模块心跳超过 5 分钟未更新时，用 root 重新拉起或强停并重启对应进程。通话中会延后，不会重启手机、切换蓝牙或清除数据。\n\n守护脚本每分钟检查一次，不持有唤醒锁，也不常驻 Java 进程。",
+                                        "When enabled, root restarts OPPO Health or OPPO Linker if the process disappears or its module heartbeat is older than 5 minutes. It defers during calls and never reboots, toggles Bluetooth or clears data.\n\nThe script checks once a minute, holds no wake lock and runs no Java daemon."),
+                                tr("开启", "Enable"), () -> {
+                                    TideRootGuard.enableAsync(this, () -> runOnUiThread(() -> {
+                                        if (TideRootGuard.rootDenied()) {
+                                            android.widget.Toast.makeText(this,
+                                                    tr("root 授权失败，无法启动守护", "Root permission was not granted; guard not started"),
+                                                    android.widget.Toast.LENGTH_LONG).show();
+                                        }
+                                        if (resumed) renderCurrent(true);
+                                    }));
+                                });
+                    } else {
+                        TideRootGuard.disableAsync(this, () -> runOnUiThread(() -> {
+                            if (TideRootGuard.rootDenied()) {
+                                android.widget.Toast.makeText(this,
+                                        tr("未能停止：root 不可用", "Could not stop: root unavailable"),
+                                        android.widget.Toast.LENGTH_LONG).show();
+                            }
+                            if (resumed) renderCurrent(true);
+                        }));
+                    }
+                }));
+        addDivider(c);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button check = new Button(this);
+        check.setText(tr("检查状态", "Check status"));
+        check.setTextSize(13);
+        check.setTextColor(accent);
+        check.setAllCaps(false);
+        check.setBackground(rounded(accentSoft, 15));
+        check.setOnClickListener(v -> {
+            if (!TideRootGuard.isEnabled(this)) {
+                android.widget.Toast.makeText(this, tr("请先开启 Root 守护", "Enable the root guard first"),
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            TideRootGuard.refreshAsync(this, () -> runOnUiThread(() -> {
+                if (resumed) renderCurrent(true);
+            }));
+        });
+        Button log = new Button(this);
+        log.setText(tr("查看日志", "View log"));
+        log.setTextSize(13);
+        log.setTextColor(text);
+        log.setAllCaps(false);
+        log.setBackground(rounded(surfaceAlt, 15));
+        log.setOnClickListener(v -> {
+            if (!TideRootGuard.isEnabled(this)) {
+                android.widget.Toast.makeText(this, tr("请先开启 Root 守护", "Enable the root guard first"),
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showRootGuardLog();
+        });
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        checkLp.rightMargin = dp(4);
+        actions.addView(check, checkLp);
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        logLp.leftMargin = dp(4);
+        actions.addView(log, logLp);
+        c.addView(actions, margins(2, 10, 2, 0));
+        TextView note = textView(tr("只检测并恢复 OPPO 健康 / OPPO 互联；每分钟仅检查进程和心跳，不持有唤醒锁。",
+                "Only monitors and restarts OPPO Health / OPPO Linker; each minute checks process and heartbeat only, with no wake lock."), 12, sub, false);
+        note.setLineSpacing(0f, 1.2f);
+        c.addView(note, margins(2, 8, 2, 0));
+        return c;
+    }
+
+    private void showRootGuardLog() {
+        TideRootGuard.readLogAsync(this, 80, logText -> runOnUiThread(() -> {
+            LinearLayout box = dialogShell();
+            box.addView(textView(tr("Root 守护日志", "Root guard log"), 20, text, true));
+            TextView body = textView(logText == null || logText.isEmpty() ? tr("暂无日志", "No log yet") : logText,
+                    11, sub, false);
+            body.setTypeface(Typeface.MONOSPACE);
+            body.setLineSpacing(0f, 1.1f);
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(body);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(280));
+            slp.topMargin = dp(12);
+            box.addView(scroll, slp);
+            showTideDialogView(box, null, null, tr("关闭", "Close"), null);
+        }));
+    }
+
     private void v2Settings(Snapshot s) {
         v2Section("运行检查", "Run check");
         content.addView(v2HealthCard(s));
+
+        v2Section("Root 守护", "Root guard");
+        content.addView(v2RootGuardCard());
 
         v2Section("语言与外观", "Language & appearance");
         content.addView(v2AppearanceCard());

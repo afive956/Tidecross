@@ -49,6 +49,7 @@ final class TideGuardBeacon {
     private static void send() {
         Context context = WatchDiagnosticModule.appContext();
         if (context == null) return;
+        TideGuardHeartbeat.write(context, packageName);
         Bundle data = new Bundle();
         data.putString("package", packageName);
         data.putString("role", role);

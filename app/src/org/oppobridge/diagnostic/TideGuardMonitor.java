@@ -9,8 +9,6 @@ final class TideGuardMonitor {
     static final long ONLINE_WINDOW_MS = 45000L;
     /** iPhone link state is refreshed every 10 seconds; older reports are treated as stale. */
     static final long IPHONE_STALE_MS = 60000L;
-    /** Bounded reconnect budget for an iPhone drop, mirroring the Apple Watch guard. */
-    static final int IPHONE_MAX_ATTEMPTS = 8;
     /** A reconnect request that has not reconnected the iPhone within this window is a miss. */
     static final long IPHONE_ATTEMPT_TIMEOUT_MS = 45000L;
 
@@ -35,6 +33,15 @@ final class TideGuardMonitor {
         if (age < 0L) return STATE_UNKNOWN;
         if (age > IPHONE_STALE_MS) return STATE_STALE;
         return connected ? STATE_CONNECTED : STATE_DISCONNECTED;
+    }
+
+    /**
+     * The iPhone guard keeps trying for as long as the user enabled it and OPPO Linker reports a
+     * bound iPhone. The attempt count is only for backoff and display; it is deliberately not a
+     * stop condition.
+     */
+    static boolean shouldRetryIphone(boolean autoReconnect, boolean knownDevice) {
+        return autoReconnect && knownDevice;
     }
 
     /**

@@ -14,6 +14,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -98,9 +99,20 @@ public final class BridgeProvider extends ContentProvider {
     /** Append bounded, content-free event metadata. Caller must hold LOCK. */
     private void appendEventLocked(SharedPreferences p, String category, String kind, String label,
                                    String detail, boolean forced) {
+        appendEventLocked(p, category, kind, label, detail, forced, 0L);
+    }
+
+    /**
+     * As above, but allow an event that was queued while the app was not running to keep its
+     * original report time. Events are kept in chronological order so a later hand-off does not
+     * jump over newer events in the list UI.
+     */
+    private void appendEventLocked(SharedPreferences p, String category, String kind, String label,
+                                   String detail, boolean forced, long eventTime) {
         try {
             JSONArray events = loadEvents(p);
             long now = System.currentTimeMillis();
+            long stamp = eventTime > 0L ? eventTime : now;
             JSONArray live = new JSONArray();
             for (int i = 0; i < events.length(); i++) {
                 JSONObject existing = events.optJSONObject(i);
@@ -110,13 +122,22 @@ public final class BridgeProvider extends ContentProvider {
             }
             events = live;
             JSONObject event = new JSONObject();
-            event.put("time", now);
+            event.put("time", stamp);
             event.put("category", category);
             event.put("kind", kind);
             event.put("label", label == null ? "" : label);
             event.put("detail", detail == null ? "" : detail);
             event.put("forced", forced);
             events.put(event);
+            ArrayList<JSONObject> ordered = new ArrayList<>();
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject item = events.optJSONObject(i);
+                if (item != null) ordered.add(item);
+            }
+            Collections.sort(ordered, (a, b) -> Long.compare(
+                    a.optLong("time", 0L), b.optLong("time", 0L)));
+            events = new JSONArray();
+            for (int i = 0; i < ordered.size(); i++) events.put(ordered.get(i));
             while (events.length() > MAX_EVENTS) events.remove(0);
             p.edit().putString("events_json", events.toString())
                     .putLong("events_revision", p.getLong("events_revision", 0L) + 1L)
@@ -346,14 +367,53 @@ public final class BridgeProvider extends ContentProvider {
                             && !TideGuardMonitor.STATE_CONNECTING.equals(state)) {
                         return null;
                     }
+                    int attempts = extras.getInt("attempts", 0);
+                    long reportTime = extras.getLong("time", 0L);
                     synchronized (LOCK) {
                         try {
+                            SharedPreferences p = prefs();
+                            String oldState = "";
+                            int oldAttempts = 0;
+                            try {
+                                JSONObject old = new JSONObject(p.getString("iphone_link_json", ""));
+                                oldState = old.optString("state", "");
+                                oldAttempts = old.optInt("attempts", 0);
+                            } catch (Throwable ignored) {
+                            }
                             JSONObject record = new JSONObject();
                             record.put("state", state);
-                            record.put("time", extras.getLong("time", 0L));
-                            record.put("attempts", extras.getInt("attempts", 0));
+                            record.put("time", reportTime);
+                            record.put("attempts", attempts);
                             record.put("source", extras.getString("source", ""));
-                            prefs().edit().putString("iphone_link_json", record.toString()).apply();
+                            p.edit().putString("iphone_link_json", record.toString()).apply();
+                            // Connection events for the local history ("最近动态" / iPhone 连接记录).
+                            if (TideGuardMonitor.STATE_CONNECTING.equals(state)) {
+                                if (attempts > oldAttempts) {
+                                    appendEventLocked(p, "iphone", "retry", "重新连接 iPhone",
+                                            "第 " + attempts + " 次自动重连", true, reportTime);
+                                } else if (!TideGuardMonitor.STATE_CONNECTING.equals(oldState)) {
+                                    if (TideGuardMonitor.STATE_CONNECTED.equals(oldState)) {
+                                        appendEventLocked(p, "iphone", "disconnected", "iPhone 连接断开",
+                                                "OPPO 互联报告断开", false, reportTime);
+                                    }
+                                    appendEventLocked(p, "iphone", "connecting", "正在重连 iPhone",
+                                            "等待 OPPO 互联发起重连", true, reportTime);
+                                }
+                            } else if (TideGuardMonitor.STATE_CONNECTED.equals(state)) {
+                                if (TideGuardMonitor.STATE_DISCONNECTED.equals(oldState)
+                                        || TideGuardMonitor.STATE_CONNECTING.equals(oldState)) {
+                                    appendEventLocked(p, "iphone", "connected", "iPhone 已重新连接",
+                                            "自动重连成功", false, reportTime);
+                                } else if (!TideGuardMonitor.STATE_CONNECTED.equals(oldState)) {
+                                    appendEventLocked(p, "iphone", "connected", "iPhone 已连接", "",
+                                            false, reportTime);
+                                }
+                            } else if (TideGuardMonitor.STATE_DISCONNECTED.equals(state)) {
+                                if (!TideGuardMonitor.STATE_DISCONNECTED.equals(oldState)) {
+                                    appendEventLocked(p, "iphone", "disconnected", "iPhone 连接断开",
+                                            "OPPO 互联报告断开", false, reportTime);
+                                }
+                            }
                         } catch (Throwable ignored) {
                         }
                     }
