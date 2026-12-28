@@ -11,6 +11,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -58,8 +59,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.13.0-alpha";
-    private static final int BUILD_NUMBER = 22;
+    private static final String VERSION_LABEL = "v1.0.0";
+    private static final int BUILD_NUMBER = 25;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -70,6 +71,10 @@ public final class DiagnosticActivity extends Activity {
     private static final int REQUEST_PROBE = 1;
     private static final int REQUEST_LIVE = 2;
     private static final String UI_LOG_TAG = "TidecrossUi";
+    private static final String UI_PREFS = "tidecross_ui_prefs";
+    private static final String PREF_DEVELOPER = "developer_mode";
+    private static final String PREF_ONBOARDING = "onboarding_seen_v1";
+    private static final String GITHUB_URL = "https://github.com/afive956/Tidecross";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.getDefault());
@@ -101,6 +106,9 @@ public final class DiagnosticActivity extends Activity {
     private FrameLayout dockOverlay;
     private FrameLayout.LayoutParams dockOverlayParams;
     private boolean dockRefreshPending;
+    private boolean developerMode;
+    private int versionTapCount;
+    private long versionTapStartedAt;
 
     private LinearLayout heroCard;
     private TextView heroStatus;
@@ -159,6 +167,7 @@ public final class DiagnosticActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         dark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        developerMode = getSharedPreferences(UI_PREFS, MODE_PRIVATE).getBoolean(PREF_DEVELOPER, false);
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(savedInstanceState);
         initColors();
@@ -191,9 +200,10 @@ public final class DiagnosticActivity extends Activity {
         root.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            Insets gestures = insets.getInsets(WindowInsets.Type.systemGestures());
             column.setPadding(0, bars.top, 0, bars.bottom);
             if (dockOverlayParams != null) {
-                dockOverlayParams.bottomMargin = bars.bottom + dp(1);
+                dockOverlayParams.bottomMargin = Math.max(bars.bottom, gestures.bottom) + dp(1);
                 dockOverlay.setLayoutParams(dockOverlayParams);
             }
             scheduleDockRefresh();
@@ -235,8 +245,44 @@ public final class DiagnosticActivity extends Activity {
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
         }
+        applyGestureBarImmersive();
         root.requestApplyInsets();
         renderCurrent(false);
+        showOnboardingIfNeeded();
+    }
+
+    /** Hide the gesture navigation pill in this app; edge swipes still show transient bars. */
+    private void applyGestureBarImmersive() {
+        try {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.navigationBars());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyGestureBarImmersive();
+    }
+
+    private void showOnboardingIfNeeded() {
+        SharedPreferences ui = getSharedPreferences(UI_PREFS, MODE_PRIVATE);
+        if (ui.getBoolean(PREF_ONBOARDING, false)) return;
+        try {
+            new AlertDialog.Builder(this)
+                    .setTitle("欢迎使用汐渡")
+                    .setMessage("• 短信、iPhone 来电接听与录音由 OPPO 原生提供，汐渡不重复实现。\n"
+                            + "• 汐渡负责 Apple Watch 守护、通知实验、公共流体云、自动恢复实况与本地内容归档。\n"
+                            + "• 通知内容历史默认关闭，仅本机保存并遮蔽敏感内容，可随时关闭或清空。")
+                    .setPositiveButton("知道了", null)
+                    .setOnDismissListener(dialog -> ui.edit().putBoolean(PREF_ONBOARDING, true).apply())
+                    .show();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void scheduleDockRefresh() {
@@ -430,9 +476,32 @@ public final class DiagnosticActivity extends Activity {
         TextView badge = textView(VERSION_LABEL, 11, accent, true);
         badge.setPadding(dp(10), dp(6), dp(10), dp(6));
         badge.setBackground(TideVisuals.glass(this, dark, 16f, accent));
+        badge.setClickable(true);
+        badge.setOnClickListener(v -> onVersionBadgeTap());
         row.addView(badge);
         content.addView(row);
         content.addView(new Space(this), new LinearLayout.LayoutParams(1, dp(18)));
+    }
+
+    private void onVersionBadgeTap() {
+        long now = System.currentTimeMillis();
+        if (now - versionTapStartedAt > 5000L) {
+            versionTapStartedAt = now;
+            versionTapCount = 1;
+        } else {
+            versionTapCount++;
+        }
+        if (versionTapCount >= 5) {
+            versionTapStartedAt = 0L;
+            versionTapCount = 0;
+            developerMode = !developerMode;
+            getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(PREF_DEVELOPER, developerMode).apply();
+            android.widget.Toast.makeText(this,
+                    developerMode ? "测试与诊断开关已显示" : "测试与诊断开关已隐藏",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            renderCurrent(true);
+        }
     }
 
     // ------------------------------------------------------------------ overview
@@ -569,8 +638,8 @@ public final class DiagnosticActivity extends Activity {
         TextView warning = textView(both ? "✓" : "!", 18, both ? green : orange, true);
         notice.addView(warning);
         String noticeString = both
-                ? "双向同时运行实验已开启：两个方向可以同时启用。OPPO 互联自身内部通知始终被排除，但仍建议只在测试时启用并留意是否出现重复通知。"
-                : "两个通知实验默认互斥：开启一个会自动关闭另一个，避免两端通知来回反射形成回环。";
+                ? "双向同时运行实验已开启（仅测试）：请留意重复通知；OPPO 互联内部通知始终被排除。"
+                : "两个通知方向默认互斥：开启一个会自动关闭另一个，避免回环。";
         int noticeColor = both ? green : (dark ? Color.rgb(255, 211, 149) : Color.rgb(127, 78, 18));
         TextView noticeText = textView(noticeString, 13, noticeColor, false);
         noticeText.setLineSpacing(0f, 1.2f);
@@ -580,22 +649,24 @@ public final class DiagnosticActivity extends Activity {
         content.addView(notice);
 
         addSpace(14);
-        LinearLayout bothCard = card();
-        bothCard.addView(switchRow("高级实验：允许双向同时运行",
-                "默认关闭，两个通知实验保持互斥。开启后可以同时启用入站与出站；OPPO 互联自身内部通知仍永不强制外发。请仅在测试时使用，留意通知是否重复或循环。",
-                s.allowBoth, (buttonView, checked) -> {
-                    if (updatingSwitch) return;
-                    setFlag("set_allow_bidirectional", checked);
-                    renderCurrent(true);
-                }));
-        content.addView(bothCard);
+        if (developerMode) {
+            LinearLayout bothCard = card();
+            bothCard.addView(switchRow("高级实验：允许双向同时运行",
+                    "仅测试用途；开启后可以同时启用两个方向。",
+                    s.allowBoth, (buttonView, checked) -> {
+                        if (updatingSwitch) return;
+                        setFlag("set_allow_bidirectional", checked);
+                        renderCurrent(true);
+                    }));
+            content.addView(bothCard);
+        }
 
         addSpace(18);
         addLabel("入站 · iPhone → OPPO");
         content.addView(notificationCard(
                 s.inbound,
                 "iphone",
-                "OPPO 互联收到 iPhone 的 ANCS 通知后，先检查总开关，再按 iOS 应用开关过滤。开启后只放行这两处本机布尔判断，通知的解析、图标和名称仍由 OPPO 原生完成。",
+                "仅调整 OPPO 互联的本地判断；通知的解析、图标和名称仍由 OPPO 原生完成。",
                 s.totalInboundAllowed, s.totalInboundForced,
                 (buttonView, checked) -> {
                     if (updatingSwitch) return;
@@ -610,7 +681,7 @@ public final class DiagnosticActivity extends Activity {
         content.addView(notificationCard(
                 s.outbound,
                 "outbound",
-                "OPPO 互联把本机通知交给 iPhone 代理前，会检查“来自远端通知”总开关和本机应用名单。开启后只放行这两处本机判断；OPPO 互联自身内部通知始终不强制送出，媒体、进度、摘要、未接来电等原生过滤以及 iPhone 端是否展示仍保留。",
+                "仅调整本机总开关与应用名单判断；OPPO 原生过滤及 iPhone 端是否展示仍保留。",
                 s.totalOutboundAllowed, s.totalOutboundForced,
                 (buttonView, checked) -> {
                     if (updatingSwitch) return;
@@ -628,7 +699,7 @@ public final class DiagnosticActivity extends Activity {
         else addEvents(history, events);
         content.addView(history);
 
-        TextView privacy = textView("隐私：元数据事件仅保存时间、应用包名/Bundle ID 与“原生允许 / 实验绕过 / 被拦截”结果，不保存通知标题、正文或验证码，最多 120 条。下方独立的通知内容归档默认关闭；开启后才会在本机保存遮蔽后的入站标题与正文，可随时清空。", 12, sub, false);
+        TextView privacy = textView("元数据事件只保存时间、应用标识与判定结果，最多 120 条，不含正文。下方内容归档独立且默认关闭。", 12, sub, false);
         privacy.setLineSpacing(0f, 1.2f);
         content.addView(privacy, margins(4, 14, 4, 0));
 
@@ -636,15 +707,19 @@ public final class DiagnosticActivity extends Activity {
         addLabel("通知内容历史 · 实验");
         content.addView(contentArchiveCard());
 
-        addSpace(20);
-        addLabel("原生实时通知 · LIVE UPDATES");
-        content.addView(liveNotificationCard());
+        if (developerMode) {
+            addSpace(20);
+            addLabel("原生实时通知 · LIVE UPDATES（测试）");
+            content.addView(liveNotificationCard());
+        }
         addSpace(20);
         addLabel("自动恢复实况 · APPLE WATCH");
         content.addView(recoveryLiveCard(s));
-        addSpace(20);
-        addLabel("普通通知对照");
-        content.addView(ordinaryNotificationCard());
+        if (developerMode) {
+            addSpace(20);
+            addLabel("普通通知对照（测试）");
+            content.addView(ordinaryNotificationCard());
+        }
     }
 
     private LinearLayout contentArchiveCard() {
@@ -712,16 +787,18 @@ public final class DiagnosticActivity extends Activity {
         testButton.setOnClickListener(v -> postArchiveTestNotification());
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
         left.topMargin = dp(11);
-        left.rightMargin = dp(4);
+        left.rightMargin = developerMode ? dp(4) : 0;
         actions.addView(accessButton, left);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        right.topMargin = dp(11);
-        right.leftMargin = dp(4);
-        actions.addView(testButton, right);
+        if (developerMode) {
+            LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
+            right.topMargin = dp(11);
+            right.leftMargin = dp(4);
+            actions.addView(testButton, right);
+        }
         c.addView(actions);
 
         if (entries.length() == 0) {
-            TextView empty = textView("还没有内容记录。开关关闭时不会收集任何标题或正文；测试通知只在本机生成。", 12, sub, false);
+            TextView empty = textView("还没有内容记录。开关关闭时不会收集任何标题或正文。", 12, sub, false);
             empty.setLineSpacing(0f, 1.2f);
             c.addView(empty, margins(2, 12, 2, 4));
         } else {
@@ -1353,34 +1430,56 @@ public final class DiagnosticActivity extends Activity {
         content.addView(open, op);
 
         addSpace(20);
+        addLabel("支持与链接");
+        LinearLayout support = card();
+        Button github = new Button(this);
+        github.setText("GitHub 仓库");
+        github.setTextSize(15);
+        github.setTextColor(accent);
+        github.setAllCaps(false);
+        github.setBackground(rounded(accentSoft, 16));
+        github.setOnClickListener(v -> openExternalUrl(GITHUB_URL));
+        LinearLayout.LayoutParams githubLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        githubLp.topMargin = dp(10);
+        support.addView(github, githubLp);
+        Button sponsor = new Button(this);
+        sponsor.setText("打赏作者");
+        sponsor.setTextSize(15);
+        sponsor.setTextColor(text);
+        sponsor.setAllCaps(false);
+        sponsor.setBackground(rounded(surfaceAlt, 16));
+        sponsor.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(this, DonateActivity.class));
+            } catch (Throwable ignored) {
+            }
+        });
+        LinearLayout.LayoutParams sponsorLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        sponsorLp.topMargin = dp(10);
+        support.addView(sponsor, sponsorLp);
+        content.addView(support);
+
+        addSpace(20);
         LinearLayout about = card();
         about.addView(textView("关于汐渡 Tidecross", 16, text, true), margins(0, 9, 0, 0));
-        TextView body = textView("汐渡（原 OPLink-Bridge）是独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n界面采用自主绘制的汐光玻璃：硬件模糊与环境光由 Android 平台图形能力完成，不调用 OPPO 非公开的 SystemUI / UXDesign 类。流体云方面，OPPO 私有泛在服务 SDK 仍需商务准入；Android 16+ 的公共 Live Updates 是另一条路径，本版已加入用户主动探测与真实 Apple Watch 恢复时自动发布的开关，见通知页说明。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
+        TextView body = textView("汐渡 Tidecross 是独立的 ColorOS 实验应用，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断。\n\n界面、新图标与汐光玻璃为自绘；原 MiLink Bridge 为 All Rights Reserved，本项目不包含其代码或资源。自有代码以 GPL-3.0-only 发布。", 13, sub, false);
         body.setLineSpacing(0f, 1.25f);
         about.addView(body, margins(0, 10, 0, 0));
         about.setPadding(dp(18), dp(9), dp(18), dp(17));
         content.addView(about);
 
-        addSpace(20);
-        addLabel("v1.0.0 仍未完成");
-        LinearLayout gaps = card();
-        gaps.addView(textView("不把路线图写成已支持", 16, text, true), margins(0, 9, 0, 0));
-        TextView gapText = textView(
-                "• 完整通知内容历史：入站标题/正文可在通知页显式开启本地归档；出站仅匹配 OPPO→iPhone 实验放行回调，未覆盖原生出站/全量场景。\n"
-                        + "• 自定义图标包：未实现；iPhone 通知图标仍由 OPPO 原生映射。\n"
-                        + "• 原生白名单整表替换：未实现；仅有按应用的实验性强制放行名单。\n"
-                        + "• 双向并行：仅验证受控普通通知与当前版本；富媒体、来电、回复、全应用与更多版本未覆盖。\n"
-                        + "• 更多机型/主题/外屏、锁屏与 AOD、长期稳定回归：未完成。\n\n"
-                        + "完整清单、边界与推荐顺序见公开仓库 ROADMAP.md；这些未完成项不会被写成已支持，也不以 v1.0.0 名义发布。",
-                13, sub, false);
-        gapText.setLineSpacing(0f, 1.25f);
-        gaps.addView(gapText, margins(0, 10, 0, 12));
-        content.addView(gaps);
-
-        TextView foot = textView("汐渡 Tidecross · 本地界面，无网络权限\n默认只保存元数据；通知内容归档默认关闭，开启后仅本机保存并遮蔽敏感字段，可清空。", 12, sub, false);
+        TextView foot = textView("汐渡 Tidecross · 本地优先，无网络权限", 12, sub, false);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(0f, 1.25f);
         content.addView(foot, margins(0, 20, 0, 0));
+    }
+
+    private void openExternalUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable ignored) {
+            android.widget.Toast.makeText(this, "无法打开链接", android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void confirmReset() {

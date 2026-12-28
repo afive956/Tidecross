@@ -65,9 +65,9 @@ $classesDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'class
 $dexDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'dex')
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $project 'dist')
 
-$versionName = '0.13.0'
-$versionCode = 22
-$artifact = "Tidecross-v$versionName-alpha.apk"
+$versionName = '1.0.0'
+$versionCode = 25
+$artifact = "Tidecross-v$versionName.apk"
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw 'No Java sources found.' }
 Write-Host "Compiling $($sources.Count) Java source files against Android API 34 and compile-only libxposed API 101..."
