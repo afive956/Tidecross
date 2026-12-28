@@ -11,6 +11,16 @@ import android.service.notification.StatusBarNotification;
  */
 public final class TideContentListenerService extends NotificationListenerService {
     @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        try {
+            // Enforce retention even if the archive is currently switched off.
+            TideContentArchive.pruneExpired(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
             TideContentArchive.archive(getApplicationContext(), sbn);

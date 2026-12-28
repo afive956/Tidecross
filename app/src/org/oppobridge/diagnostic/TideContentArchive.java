@@ -90,9 +90,50 @@ final class TideContentArchive {
         if (context == null) return new JSONArray();
         try {
             String raw = prefs(context).getString(KEY_ENTRIES, "[]");
-            return new JSONArray(raw == null ? "[]" : raw);
+            JSONArray stored = new JSONArray(raw == null ? "[]" : raw);
+            JSONArray live = new JSONArray();
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < stored.length(); i++) {
+                JSONObject item = stored.optJSONObject(i);
+                if (item != null && now - item.optLong("time", 0L) <= RETENTION_MS) live.put(item);
+            }
+            return live;
         } catch (Throwable ignored) {
             return new JSONArray();
+        }
+    }
+
+    /**
+     * Remove expired records even when no new notification arrives. Called by the UI poller and
+     * the listener service so the 7-day retention is enforced independently of new writes.
+     */
+    static int pruneExpired(Context context) {
+        if (context == null) return 0;
+        synchronized (LOCK) {
+            SharedPreferences p = prefs(context);
+            try {
+                String raw = p.getString(KEY_ENTRIES, "[]");
+                JSONArray stored = new JSONArray(raw == null ? "[]" : raw);
+                JSONArray live = new JSONArray();
+                long now = System.currentTimeMillis();
+                int removed = 0;
+                for (int i = 0; i < stored.length(); i++) {
+                    JSONObject item = stored.optJSONObject(i);
+                    if (item == null || now - item.optLong("time", 0L) > RETENTION_MS) {
+                        removed++;
+                    } else {
+                        live.put(item);
+                    }
+                }
+                if (removed > 0) {
+                    p.edit().putString(KEY_ENTRIES, live.toString())
+                            .putLong(KEY_REVISION, p.getLong(KEY_REVISION, 0L) + 1L)
+                            .apply();
+                }
+                return removed;
+            } catch (Throwable ignored) {
+                return 0;
+            }
         }
     }
 

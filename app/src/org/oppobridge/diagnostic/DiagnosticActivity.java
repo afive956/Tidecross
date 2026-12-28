@@ -58,8 +58,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.12.0-alpha";
-    private static final int BUILD_NUMBER = 20;
+    private static final String VERSION_LABEL = "v0.12.1-alpha";
+    private static final int BUILD_NUMBER = 21;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -119,6 +119,7 @@ public final class DiagnosticActivity extends Activity {
                 DiagnosticActivity activity = DiagnosticActivity.this;
                 NativeLiveNotifications.State liveState = NativeLiveNotifications.inspect(activity);
                 NativeLiveNotifications.State recoveryState = NativeLiveNotifications.inspect(activity, WatchLiveNotifier.ID);
+                TideContentArchive.pruneExpired(activity);
                 long archiveRevision = TideContentArchive.revision(activity);
                 boolean archiveEnabled = TideContentArchive.isEnabled(activity);
                 boolean archiveAccess = TideContentArchive.hasListenerAccess(activity);
@@ -662,13 +663,24 @@ public final class DiagnosticActivity extends Activity {
                         renderCurrent(true);
                         return;
                     }
-                    TideContentArchive.setEnabled(this, checked);
-                    if (!checked) {
-                        try {
-                            NotificationManager nm = getSystemService(NotificationManager.class);
-                            if (nm != null) nm.cancel(ARCHIVE_TEST_ID);
-                        } catch (Throwable ignored) {
-                        }
+                    if (checked) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("开启通知内容历史？")
+                                .setMessage("开启后，汐渡会在本机保存 OPPO 互联展示的 iPhone 入站通知标题与正文，先遮蔽敏感样式，最多 80 条、7 天自动清除；仅本机存储，不上传、不导出，可随时关闭或清空。")
+                                .setNegativeButton("取消", (dialog, which) -> renderCurrent(true))
+                                .setPositiveButton("开启", (dialog, which) -> {
+                                    TideContentArchive.setEnabled(this, true);
+                                    renderCurrent(true);
+                                })
+                                .setOnCancelListener(dialog -> renderCurrent(true))
+                                .show();
+                        return;
+                    }
+                    TideContentArchive.setEnabled(this, false);
+                    try {
+                        NotificationManager nm = getSystemService(NotificationManager.class);
+                        if (nm != null) nm.cancel(ARCHIVE_TEST_ID);
+                    } catch (Throwable ignored) {
                     }
                     renderCurrent(true);
                 }));
@@ -696,6 +708,7 @@ public final class DiagnosticActivity extends Activity {
         testButton.setAllCaps(false);
         testButton.setBackground(rounded(surfaceAlt, 15));
         testButton.setEnabled(enabled && access);
+        testButton.setAlpha(enabled && access ? 1f : 0.45f);
         testButton.setOnClickListener(v -> postArchiveTestNotification());
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
         left.topMargin = dp(11);
