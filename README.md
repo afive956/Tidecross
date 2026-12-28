@@ -2,6 +2,8 @@
 
 **v1.0.0** · 面向 ColorOS 17 / Android 17 的独立 LSPosed 应用：守护 Apple Watch 连接，管理 OPPO 互联与 iPhone 之间的通知，并提供默认关闭的本地通知内容历史。
 
+[English](README.en.md) · [下载 v1.0.0](https://github.com/afive956/Tidecross/releases/tag/v1.0.0)
+
 > 汐渡 Tidecross 与 OPPO、Apple、小米及 LSPosed 官方均无关联。本项目是独立实现，不包含或分发任何厂商的源码、APK 或资源；自有代码以 **GPL-3.0-only** 发布，详见 [`LICENSE`](LICENSE)。
 
 ## v1.0.0 功能
@@ -22,6 +24,16 @@
 
 - `com.heytap.health`（OPPO 健康）
 - `com.oplus.linker`（OPPO 互联）
+
+### 下载成品 APK
+
+v1.0.0 成品 APK 由 **GitHub Releases** 提供，不重复提交到源码树：
+
+- Release 页面：<https://github.com/afive956/Tidecross/releases/tag/v1.0.0>
+- 文件：`Tidecross-v1.0.0.apk`
+- SHA-256：`7f3b1de667ceb773bfd772870c633711f142c35bcca906761599680868f27825`
+
+发布 APK 使用项目现有签名以保留从早期测试版直接升级；公开源码独立构建的测试证书不同，校验值见 Release 说明。
 
 安装后启用模块；按应用提示授予所需权限。默认安全配置为自动重连开启、入站通知实验开启、出站通知实验关闭、双向并行关闭、通知内容归档关闭。
 
