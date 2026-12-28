@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class IconImportLiveNotifier {
     static final int ID = 8804;
     static final String CHANNEL = "tidecross_icon_import";
-    static final String ACTION_CANCEL = "org.oppobridge.diagnostic.action.ICON_IMPORT_CANCEL";
+    static final String ACTION_CANCEL = "io.github.afive956.tidecross.action.ICON_IMPORT_CANCEL";
     static final long TIMEOUT_MS = 5L * 60L * 1000L;
     private static final AtomicInteger ACTIVE = new AtomicInteger(0);
 

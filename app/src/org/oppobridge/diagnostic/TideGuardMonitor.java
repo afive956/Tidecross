@@ -9,9 +9,14 @@ final class TideGuardMonitor {
     static final long ONLINE_WINDOW_MS = 45000L;
     /** iPhone link state is refreshed every 10 seconds; older reports are treated as stale. */
     static final long IPHONE_STALE_MS = 60000L;
+    /** Bounded reconnect budget for an iPhone drop, mirroring the Apple Watch guard. */
+    static final int IPHONE_MAX_ATTEMPTS = 8;
+    /** A reconnect request that has not reconnected the iPhone within this window is a miss. */
+    static final long IPHONE_ATTEMPT_TIMEOUT_MS = 45000L;
 
     static final String STATE_CONNECTED = "CONNECTED";
     static final String STATE_DISCONNECTED = "DISCONNECTED";
+    static final String STATE_CONNECTING = "CONNECTING";
     static final String STATE_STALE = "STALE";
     static final String STATE_UNKNOWN = "UNKNOWN";
 
@@ -30,5 +35,21 @@ final class TideGuardMonitor {
         if (age < 0L) return STATE_UNKNOWN;
         if (age > IPHONE_STALE_MS) return STATE_STALE;
         return connected ? STATE_CONNECTED : STATE_DISCONNECTED;
+    }
+
+    /**
+     * Delay before the next iPhone reconnect attempt. {@code completedAttempts} is the number of
+     * reconnect requests already sent for this drop: 5 s initial wait, then 15 s, 30 s, 60 s,
+     * 120 s and 300 s.
+     */
+    static long iphoneBackoffMs(int completedAttempts) {
+        switch (completedAttempts) {
+            case 0: return 5000L;
+            case 1: return 15000L;
+            case 2: return 30000L;
+            case 3: return 60000L;
+            case 4: return 120000L;
+            default: return 300000L;
+        }
     }
 }

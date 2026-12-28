@@ -17,7 +17,7 @@ import java.util.Set;
  * before. Read-only: hooked processes never write these preferences.
  */
 final class TideModulePrefs {
-    private static final String MODULE_PACKAGE = "org.oppobridge.diagnostic";
+    private static final String MODULE_PACKAGE = "io.github.afive956.tidecross";
     private static final String PREFS_NAME = BridgeProvider.PREFS;
     private static final long RELOAD_MS = 2000L;
     private static final Object LOCK = new Object();

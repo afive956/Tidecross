@@ -24,7 +24,7 @@ final class TideHttp {
             connection.setReadTimeout(timeoutMs);
             connection.setInstanceFollowRedirects(true);
             connection.setUseCaches(false);
-            connection.setRequestProperty("User-Agent", "Tidecross/1.2.6 (Android)");
+            connection.setRequestProperty("User-Agent", "Tidecross/1.2.7 (Android)");
             connection.setRequestProperty("Accept", accept == null ? "application/json" : accept);
             int code = connection.getResponseCode();
             InputStream stream = code >= 200 && code < 300

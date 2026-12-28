@@ -601,12 +601,10 @@ final class TideVisuals {
                     canvas.drawLine(cx, cy - s * 0.055f, cx, cy + s * 0.06f, p);
                     canvas.drawLine(cx, cy + s * 0.06f, cx + s * 0.085f, cy + s * 0.105f, p);
                     break;
-                case 2: // fluid capsule with two lights
-                    RectF pill = new RectF(cx - s * 0.34f, cy - s * 0.165f, cx + s * 0.34f, cy + s * 0.165f);
-                    canvas.drawRoundRect(pill, s * 0.165f, s * 0.165f, p);
-                    p.setStyle(Paint.Style.FILL);
-                    canvas.drawCircle(cx - s * 0.13f, cy, s * 0.044f, p);
-                    canvas.drawCircle(cx + s * 0.13f, cy, s * 0.044f, p);
+                case 2: // iPhone outline with a top pill, matching the watch glyph weight
+                    RectF phone = new RectF(cx - s * 0.20f, cy - s * 0.34f, cx + s * 0.20f, cy + s * 0.34f);
+                    canvas.drawRoundRect(phone, s * 0.11f, s * 0.11f, p);
+                    canvas.drawLine(cx - s * 0.055f, cy - s * 0.245f, cx + s * 0.055f, cy - s * 0.245f, p);
                     break;
                 default: // settings: balanced sliders
                     for (int i = -1; i <= 1; i++) {

@@ -64,8 +64,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.2.6";
-    private static final int BUILD_NUMBER = 36;
+    private static final String VERSION_LABEL = "v1.2.7";
+    private static final int BUILD_NUMBER = 37;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String[] HOOK_PACKAGES = {
@@ -148,6 +148,9 @@ public final class DiagnosticActivity extends Activity {
     private TextView heroStatus;
     private TextView heroDetail;
     private TextView heroIphone;
+    private LinearLayout iphoneHeroCard;
+    private TextView iphoneHeroStatus;
+    private TextView iphoneHeroDetail;
     private String shownGuardSig = "";
 
     private final Runnable poller = new Runnable() {
@@ -439,6 +442,9 @@ public final class DiagnosticActivity extends Activity {
         heroStatus = null;
         heroDetail = null;
         heroIphone = null;
+        iphoneHeroCard = null;
+        iphoneHeroStatus = null;
+        iphoneHeroDetail = null;
         Snapshot s = readSnapshot();
         if (s == null) s = new Snapshot();
         shownTab = currentTab;
@@ -2005,7 +2011,7 @@ public final class DiagnosticActivity extends Activity {
         addDivider(info);
         addInfoRow(info, "版本", VERSION_LABEL + " · build " + BUILD_NUMBER, text);
         addDivider(info);
-        addInfoRow(info, "包名", "org.oppobridge.diagnostic", text);
+        addInfoRow(info, "包名", getPackageName(), text);
         addDivider(info);
         addInfoRow(info, "LSPosed 需启用：OPPO 健康", "com.heytap.health", text);
         addDivider(info);
@@ -2390,6 +2396,89 @@ public final class DiagnosticActivity extends Activity {
         heroStatus.setText(title);
         heroCard.setBackground(TideVisuals.hero(this, start, end));
         if (heroIphone != null) heroIphone.setText(iphoneLinkLabel(s));
+        applyIphoneHero(s);
+    }
+
+    /** iPhone status hero, same visual language as the Apple Watch hero. */
+    private void v2IphoneHero(Snapshot s) {
+        iphoneHeroCard = new LinearLayout(this);
+        iphoneHeroCard.setOrientation(LinearLayout.VERTICAL);
+        iphoneHeroCard.setPadding(dp(24), dp(22), dp(24), dp(22));
+        iphoneHeroCard.setElevation(0f);
+        TextView eyebrow = textView(tr("IPHONE · OPPO 互联", "IPHONE · OPPO LINKER"), 11, Color.argb(225, 255, 255, 255), true);
+        eyebrow.setLetterSpacing(0.08f);
+        iphoneHeroCard.addView(eyebrow);
+        iphoneHeroStatus = textView("", 28, Color.WHITE, true);
+        iphoneHeroCard.addView(iphoneHeroStatus, margins(0, 12, 0, 0));
+        iphoneHeroDetail = textView("", 13, Color.argb(225, 255, 255, 255), false);
+        iphoneHeroDetail.setLineSpacing(0f, 1.16f);
+        iphoneHeroCard.addView(iphoneHeroDetail, margins(0, 10, 0, 0));
+        content.addView(iphoneHeroCard);
+        applyIphoneHero(s);
+    }
+
+    private void applyIphoneHero(Snapshot s) {
+        if (iphoneHeroCard == null || iphoneHeroStatus == null || iphoneHeroDetail == null) return;
+        String raw = "";
+        int attempts = 0;
+        long time = 0L;
+        try {
+            JSONObject record = new JSONObject(s.iphoneLinkJson);
+            raw = record.optString("state", "");
+            time = record.optLong("time", 0L);
+            attempts = record.optInt("attempts", 0);
+        } catch (Throwable ignored) {
+        }
+        long now = System.currentTimeMillis();
+        long age = time <= 0L ? Long.MAX_VALUE : Math.max(0L, now - time);
+        String resolved = TideGuardMonitor.iphoneLinkState(!raw.isEmpty() && time > 0L, time,
+                TideGuardMonitor.STATE_CONNECTED.equals(raw), now);
+        String title;
+        String detail;
+        int start, end;
+        if (TideGuardMonitor.STATE_UNKNOWN.equals(resolved)) {
+            title = tr("等待 OPPO 互联上报", "Waiting for OPPO Linker");
+            detail = tr("请在 LSPosed 中为 OPPO 互联启用汐渡，然后打开一次 OPPO 互联",
+                    "Enable Tidecross for OPPO Linker in LSPosed, then open OPPO Linker once");
+            start = dark ? Color.rgb(86, 112, 143) : Color.rgb(107, 128, 155);
+            end = dark ? Color.rgb(61, 83, 113) : Color.rgb(72, 93, 125);
+        } else if (TideGuardMonitor.STATE_STALE.equals(resolved)) {
+            title = tr("iPhone 连接状态待确认", "iPhone connection status pending");
+            detail = tr("超过 60 秒未收到 OPPO 互联上报 · 最近上报 ", "No report from OPPO Linker for over 60s · last report ")
+                    + ago(age);
+            start = Color.rgb(94, 121, 151); end = Color.rgb(76, 108, 164);
+        } else if (TideGuardMonitor.STATE_CONNECTED.equals(resolved)) {
+            title = tr("iPhone 已连接", "iPhone connected");
+            detail = tr("OPPO 互联实时状态 · 最近上报 ", "Live OPPO Linker status · last report ") + ago(age);
+            start = Color.rgb(8, 184, 154); end = Color.rgb(29, 107, 222);
+        } else if (TideGuardMonitor.STATE_CONNECTING.equals(raw)) {
+            title = tr("iPhone 正在重连…", "Reconnecting to iPhone…");
+            detail = tr("OPPO 互联正在发起连接 · 第 " + Math.max(1, attempts) + " / "
+                    + TideGuardMonitor.IPHONE_MAX_ATTEMPTS + " 次 · 最近上报 ",
+                    "OPPO Linker is reconnecting · attempt " + Math.max(1, attempts) + " / "
+                            + TideGuardMonitor.IPHONE_MAX_ATTEMPTS + " · last report ") + ago(age);
+            start = Color.rgb(248, 159, 52); end = Color.rgb(232, 96, 71);
+        } else if (TideGuardMonitor.STATE_DISCONNECTED.equals(resolved)) {
+            if (attempts >= TideGuardMonitor.IPHONE_MAX_ATTEMPTS) {
+                title = tr("iPhone 未连接 · 已达重试上限", "iPhone not connected · retries exhausted");
+                detail = tr("请检查 OPPO 互联与 iPhone 蓝牙状态 · 最近上报 ", "Check OPPO Linker and iPhone Bluetooth · last report ") + ago(age);
+            } else if (s.iphoneAutoReconnect) {
+                title = tr("iPhone 已断开 · 自动重连接管", "iPhone disconnected · auto-reconnecting");
+                detail = tr("连续重试 ", "Retries ") + attempts + " / " + TideGuardMonitor.IPHONE_MAX_ATTEMPTS
+                        + tr(" · 最近上报 ", " · last report ") + ago(age);
+            } else {
+                title = tr("iPhone 未连接", "iPhone not connected");
+                detail = tr("自动重连已关闭 · 最近上报 ", "Auto-reconnect is off · last report ") + ago(age);
+            }
+            start = Color.rgb(239, 99, 137); end = Color.rgb(184, 54, 112);
+        } else {
+            title = tr("iPhone 未连接", "iPhone not connected");
+            detail = tr("最近上报 ", "Last report ") + ago(age);
+            start = Color.rgb(239, 99, 137); end = Color.rgb(184, 54, 112);
+        }
+        iphoneHeroStatus.setText(title);
+        iphoneHeroDetail.setText(detail);
+        iphoneHeroCard.setBackground(TideVisuals.hero(this, start, end));
     }
 
     /** Parsed iPhone link state: CONNECTED / DISCONNECTED / STALE / UNKNOWN. */
@@ -2407,11 +2496,42 @@ public final class DiagnosticActivity extends Activity {
     }
 
     private String iphoneLinkLabel(Snapshot s) {
-        String state = iphoneLinkState(s, System.currentTimeMillis());
+        String raw = "";
+        int attempts = 0;
+        long time = 0L;
+        try {
+            JSONObject record = new JSONObject(s.iphoneLinkJson);
+            raw = record.optString("state", "");
+            time = record.optLong("time", 0L);
+            attempts = record.optInt("attempts", 0);
+        } catch (Throwable ignored) {
+        }
+        long now = System.currentTimeMillis();
+        String state = TideGuardMonitor.iphoneLinkState(!raw.isEmpty() && time > 0L, time,
+                TideGuardMonitor.STATE_CONNECTED.equals(raw), now);
         if (TideGuardMonitor.STATE_CONNECTED.equals(state)) return tr("iPhone 已连接", "iPhone connected");
-        if (TideGuardMonitor.STATE_DISCONNECTED.equals(state)) return tr("iPhone 未连接", "iPhone not connected");
         if (TideGuardMonitor.STATE_STALE.equals(state)) return tr("iPhone 连接状态待确认", "iPhone connection status pending");
-        return tr("iPhone 连接：等待 OPPO 互联上报", "iPhone connection: waiting for OPPO Linker");
+        if (TideGuardMonitor.STATE_UNKNOWN.equals(state)) return tr("iPhone 连接：等待 OPPO 互联上报", "iPhone connection: waiting for OPPO Linker");
+        if (TideGuardMonitor.STATE_CONNECTING.equals(raw)) return tr("iPhone 正在重连…", "Reconnecting to iPhone…");
+        if (attempts >= TideGuardMonitor.IPHONE_MAX_ATTEMPTS) return tr("iPhone 未连接 · 已达重试上限", "iPhone not connected · retries exhausted");
+        if (s.iphoneAutoReconnect) return tr("iPhone 已断开 · 等待自动重连", "iPhone disconnected · auto-reconnect pending");
+        return tr("iPhone 未连接", "iPhone not connected");
+    }
+
+    private int iphoneLinkColor(Snapshot s) {
+        String state = iphoneLinkState(s, System.currentTimeMillis());
+        if (TideGuardMonitor.STATE_CONNECTED.equals(state)) return green;
+        if (TideGuardMonitor.STATE_STALE.equals(state) || TideGuardMonitor.STATE_UNKNOWN.equals(state)) return sub;
+        return orange;
+    }
+
+    /** Timestamp (ms) of the last iPhone link report, or 0 when there is none yet. */
+    private long iphoneLinkReportTime(Snapshot s) {
+        try {
+            return new JSONObject(s.iphoneLinkJson).optLong("time", 0L);
+        } catch (Throwable ignored) {
+            return 0L;
+        }
     }
 
     /** Latest heartbeat timestamp (ms) of a guard package, or 0 when it never reported. */
@@ -2429,7 +2549,7 @@ public final class DiagnosticActivity extends Activity {
      *  one-second poller knows to rebuild the cards instead of only refreshing the hero. */
     private String guardSignature(Snapshot s) {
         long now = System.currentTimeMillis();
-        return iphoneLinkState(s, now)
+        return iphoneLinkState(s, now) + ":" + s.iphoneLinkJson + ":" + s.iphoneAutoReconnect
                 + "|" + TideGuardMonitor.isOnline(processHeartbeat(s, "com.heytap.health"), now)
                 + "|" + TideGuardMonitor.isOnline(processHeartbeat(s, "com.oplus.linker"), now)
                 + "|" + TideGuardMonitor.isOnline(processHeartbeat(s, "com.android.incallui"), now);
@@ -2976,7 +3096,7 @@ public final class DiagnosticActivity extends Activity {
         switch (index) {
             case 0: return tr("首页", "Home");
             case 1: return tr("手表", "Watch");
-            case 2: return tr("通知", "Alerts");
+            case 2: return tr("iPhone", "iPhone");
             default: return tr("设置", "Settings");
         }
     }
@@ -3002,7 +3122,7 @@ public final class DiagnosticActivity extends Activity {
         switch (currentTab) {
             case 0: subline = tr("手表连接与 iPhone 通知", "Watch link & iPhone alerts"); break;
             case 1: subline = tr("自动重连与连接记录", "Auto-reconnect & history"); break;
-            case 2: subline = tr("通知放行与内容历史", "Notification access & history"); break;
+            case 2: subline = tr("iPhone 连接守护与通知", "iPhone guard & notifications"); break;
             default: subline = tr("语言、外观与应用信息", "Language, appearance & app info"); break;
         }
         titles.addView(textView(subline, 12, sub, false), margins(1, 5, 0, 0));
@@ -3195,6 +3315,23 @@ public final class DiagnosticActivity extends Activity {
 
 
     private void v2Notifications(Snapshot s) {
+        v2IphoneHero(s);
+        v2Section("iPhone 连接守护", "iPhone connection guard");
+        LinearLayout iphoneGuard = card();
+        long linkTime = iphoneLinkReportTime(s);
+        addInfoRow(iphoneGuard, tr("最近上报", "Last report"),
+                linkTime > 0L ? ago(System.currentTimeMillis() - linkTime) : tr("尚未上报", "No report yet"), sub);
+        addDivider(iphoneGuard);
+        iphoneGuard.addView(switchRow(tr("断线自动重连", "Auto-reconnect after a drop"),
+                tr("断开后等待 5 秒，由 OPPO 互联发起重连，最多 8 次", "After a drop, wait 5s then let OPPO Linker reconnect, up to 8 times"),
+                s.iphoneAutoReconnect, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    setFlag("set_iphone_auto_reconnect", checked);
+                    renderCurrent(true);
+                }));
+        content.addView(iphoneGuard);
+
+        v2Section("通知放行", "Notification access");
         LinearLayout official = card();
         official.addView(textView(tr("OPPO → iPhone 通知由 OPPO 互联官方控制", "OPPO → iPhone notifications are controlled by OPPO Linker"),
                 15, text, true), margins(2, 6, 2, 0));
@@ -3573,7 +3710,7 @@ public final class DiagnosticActivity extends Activity {
         addDivider(info);
         addInfoRow(info, tr("版本", "Version"), VERSION_LABEL + " · build " + BUILD_NUMBER, text);
         addDivider(info);
-        addInfoRow(info, tr("包名", "Package"), "org.oppobridge.diagnostic", text);
+        addInfoRow(info, tr("包名", "Package"), getPackageName(), text);
         addDivider(info);
         addInfoRow(info, "LSPosed: OPPO Health", "com.heytap.health", text);
         addDivider(info);
@@ -4271,6 +4408,7 @@ public final class DiagnosticActivity extends Activity {
         long stateChangedAt, lastConnectedAt, updatedAt, retryDispatched;
         int attempts;
         boolean autoReconnect = true, inbound, watchLive, callGuardEnabled;
+        boolean iphoneAutoReconnect = true;
         boolean inboundOnly;
         Set<String> inboundAllow = new HashSet<>();
         long totalRetries, totalInboundAllowed, totalInboundForced, totalRecoveries, totalDisconnects;
@@ -4290,6 +4428,7 @@ public final class DiagnosticActivity extends Activity {
             s.retryDispatched = b.getLong("retry_dispatched", 0L);
             s.attempts = b.getInt("attempts", 0);
             s.autoReconnect = b.getBoolean("auto_reconnect", true);
+            s.iphoneAutoReconnect = b.getBoolean("iphone_auto_reconnect", true);
             s.watchLive = b.getBoolean("watch_live_enabled", false);
             s.callGuardEnabled = b.getBoolean("call_guard_enabled", false);
             s.inbound = b.getBoolean("notification_unlock", false);

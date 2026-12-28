@@ -1,18 +1,19 @@
 # Tidecross
 
-**v1.2.6** — an independent LSPosed module for ColorOS 17 / Android 17 that guards the Apple Watch connection, provides a supplemental iPhone → OPPO per-app notification gate (OPPO → iPhone notifications use OPPO Linker's official settings), shows localized app names, offers appearance themes, a notification icon pack, a local-only notification content history, iPhone connection status and process-guard heartbeats, and can automatically reject iPhone spam calls using OPPO Phone's own caller-ID labels and harassment rules.
+**v1.2.7** — an independent LSPosed module for ColorOS 17 / Android 17 that guards the Apple Watch connection, provides a supplemental iPhone → OPPO per-app notification gate (OPPO → iPhone notifications use OPPO Linker's official settings), shows localized app names, offers appearance themes, a notification icon pack, a local-only notification content history, iPhone connection status, iPhone auto-reconnect and process-guard heartbeats, and can automatically reject iPhone spam calls using OPPO Phone's own caller-ID labels and harassment rules.
 
-[简体中文](README.md) · [Download v1.2.6](https://github.com/afive956/Tidecross/releases/tag/v1.2.6)
+[简体中文](README.md) · [Download v1.2.7](https://github.com/afive956/Tidecross/releases/tag/v1.2.7)
 
 > Tidecross is not affiliated with OPPO, Apple, Xiaomi or LSPosed. It is an independent implementation; it does not contain or redistribute any vendor source code, APK or resource. Its own code is licensed under **GPL-3.0-only** (see [`LICENSE`](LICENSE)).
 
-## Features in v1.2.6
+## Features in v1.2.7
 
 - **Apple Watch connection guard** — observes real `com.heytap.health` connection callbacks and uses OPPO Health's own reconnect entry after a backoff; no reboot and no Bluetooth toggling.
 - **Apple Watch connection Live Update** — optional native Live Updates: shows `已断开` (disconnected) while the watch is disconnected and `恢复中` (recovering) during a reconnect, then withdraws after a real reconnect. Auto-reconnect being off or exhausted still leaves the disconnect state visible. A `关闭自动重连` action can turn off automatic reconnect from the notification. Off by default.
 - **Application names** — processing records and app lists show localized app names while keeping the raw Bundle ID for rules and icon files. OPPO Linker's native names are preferred; for missing names, Settings → 应用名称 can enable (default) or disable sending only the missing Bundle IDs to Apple's public lookup endpoint. Results stay on-device.
 - **In-app update with domestic mirrors** — tapping Check for updates queries GitHub's official Release API; when a newer version exists it can be downloaded in the app, trying domestic mirrors first and falling back to GitHub automatically. The downloaded APK is verified (package name, signing certificate, SHA-256) and handed to the system installer for confirmation; no background polling or silent install.
-- **iPhone connection status** — the top card on Home shows whether the iPhone is connected, reported by the OPPO Linker process from its own link state; no report for 60 seconds shows a pending state.
+- **iPhone connection status** — the top card on Home shows whether the iPhone is connected, reported by the OPPO Linker process from its own link state; no report for 60 seconds shows a pending state. Connection guard and notification settings are merged into the **iPhone** tab.
+- **iPhone auto-reconnect after a drop** — after the iPhone link drops, wait 5 seconds and ask OPPO Linker's own connector (`connectByDeviceId`) to reconnect, with exponential backoff and at most 8 attempts; the counter resets after recovery. Toggle on the **iPhone** tab; effective only on verified host versions.
 - **Process guard** — Home shows online status and heartbeats for the OPPO Health, OPPO Linker and Phone guard processes: a heartbeat every 15 seconds, offline after 45 seconds without one. The Phone process only loads on an incoming call and shows “Loads on next call” while not running.
 - **Hook-side settings** — call protection, auto-reconnect and notification gates read module preferences directly, so they no longer depend on the Tidecross app process being alive. Connection records and the Live Update still need the system to deliver state reports to the Tidecross process.
 - **Automatic iPhone spam-call rejection (experimental)** — reuses the caller-ID label OPPO Phone already displays and OPPO's native harassment rules. Only iPhone/HFP incoming calls that match enabled system blocking categories are rejected; no separate number database and no upload. Off by default; requires the LSPosed `电话` scope.
@@ -54,12 +55,12 @@ After checking OPPO Linker 17.25.6 (OPSynergy) resources and settings on the dev
 
 ## Download and checksums
 
-v1.2.6 official release (2026-12-31): `v1.2.6` / versionCode 36 / build 36, targetSdk / compileSdk 37, minSdk 34, four permissions.
+v1.2.7 official release (2026-12-31): `v1.2.7` / versionCode 37 / build 37, application ID **`io.github.afive956.tidecross`** (v1.2.6 and earlier used `org.oppobridge.diagnostic`; **no in-place upgrade** — uninstall the old package first, settings and records are not migrated), targetSdk / compileSdk 37, minSdk 34, four permissions.
 
-- Release asset: `Tidecross-v1.2.6.apk` (631,911 bytes)
-- Project-signed APK SHA-256: `44900d5ad508af0e55875188121885e62a6598c447f903f69e2b5638c5a44b16` (installed and verified on the device; includes the in-app update with domestic mirrors, v2 UI, zh/en localisation, iPhone connection status and process guard)
-- Public-source rebuild SHA-256: `4a21ff65df679d374e579814b5891920f70f45b8d3f0e359b92af1cb81da000d` (631,911 bytes, built with the repository's public `build.ps1`, local development certificate)
-- v1.2.5 history (not published): project-signed `5b4be2f7…`, public `06653947…` (603,239 bytes); see PROJECT.md
+- Release asset: `Tidecross-v1.2.7.apk` (640,103 bytes)
+- Project-signed APK SHA-256: `4e42fd8a86d409d526976ade8916c427b34f6cd85f71980a747f58bab96ee717` (installed and verified on the device; iPhone auto-reconnect, merged iPhone guard/notifications page, in-app update with domestic mirrors, v2 UI, zh/en localisation, process guard)
+- Public-source rebuild SHA-256: `fcee35024ffa5e632c8d025d6b7093b68cc384d8b096817ed8598dff4ddd8389` (640,103 bytes, built with the repository's public `build.ps1`, local development certificate)
+- v1.2.6 history: project-signed `44900d5a…`, public `4a21ff65…` (640,103 bytes); see PROJECT.md
 
 The release APK keeps the project's existing signing key so v1.0.0 / v1.0.1 / v1.1.0 / v1.2.0 / v1.2.2 users can upgrade in place. The key is managed locally and is not included in the repository.
 
@@ -90,6 +91,7 @@ Tidecross does not need to stay open or run a foreground service for auto-reconn
 ## Verification status and limitations
 
 - **Verified environment:** OPPO Find X10 Pro Max (PMX110), ColorOS `17.0.2.301(CN01)`, Android 17 / API 37, OPPO Health `6.13.4_39b2b02_261224`, OPPO Linker `17.25.6`, LSPosed 2.2.3. Phone-related work was checked against InCallUI `17.8.15`, NumberRecognition `17.20.0` and BlackListApp `17.35.0`. User-provided additional data point: a friend's **OPPO Find X9 Ultra has v1.2.2 installed and verified** (OS version and exact test items were not recorded); **v1.2.5 is currently verified only on the Find X10 Pro Max**. Other models and versions are not verified.
+- **v1.2.7 official release (2026-12-31):** application ID changed to `io.github.afive956.tidecross` (versionCode 37 / versionName 1.2.7, same project signing key); adds iPhone auto-reconnect after a drop (wait 5s, call OPPO Linker's `connectByDeviceId`, exponential backoff up to 8 attempts, on by default, toggle on the iPhone tab); the Alerts tab becomes the **iPhone** tab with the iPhone connection-guard card at the top, while Home keeps the connection status. Host tests **133/133**. Device (Find X10 Pro Max / Android 17): old package uninstalled, v1.2.7 installed, old data migrated via backup (stats 63/50/42 preserved), new module enabled in LSPosed with Health/Linker/Phone scopes; Home shows iPhone connected, OPPO Health and OPPO Linker guards online, Module compatibility adapted on all three rows (11/4/3); iPhone tab shows connection status, last report and the auto-reconnect toggle. **Pending real verification:** end-to-end auto-reconnect success after a real iPhone disconnect.
 - **v1.2.6 official release (2026-12-31):** adds the in-app update with domestic mirrors (package name, signing certificate and SHA-256 are verified, then the system installer confirms), compact v2 UI, zh/en localisation, history of 300 entries / 30 days with filters, iPhone connection status and process-guard heartbeats; copy polished to an official product tone. Host tests **124/124 pass**. Public build 631,911 bytes SHA-256 `4a21ff65…`; project-signed APK 631,911 bytes SHA-256 `44900d5a…` (four permissions, installed in place on the device). Device verification (Find X10 Pro Max / Android 17): all four Chinese pages, English switch and back to System, guide and update-card copy, iPhone shown as connected, OPPO Health / OPPO Linker / Phone guard processes all online (Phone loaded the new module through a real incoming call and reported a heartbeat “online · 9s ago”), Module compatibility rows adapted (Health 11 / Linker 4 / Phone 3), logcat clean; temporary no-lock settings restored (30000 / 0 / 5000 / false). The iPhone “disconnected” transition was not triggered on the device (needs a real iPhone disconnect) and is covered by host tests.
 - **v1.2.4 build and tests (history, local build not published):** adds `HookVersionGate` (hooks installed only into the verified OPPO Health 6.13.4 / OPPO Linker 17.25.6 / InCallUI 17.8.15; other versions skip the hooks and show a hint in Run check / environment info), aggregates Linker/CallGuard/Health hook-ok/hook-miss counts, and adds the “Hook 适配” rows to Run check; 60 host pure-logic tests pass; public-source rebuild 537,703 bytes SHA-256 `bb66bef7…` (a separate D-drive repo build is `80ce196a…`), project-signed APK 537,703 bytes SHA-256 `a4cf204c…`, versionCode 34 / versionName 1.2.4. Installed in place on the device and verified: Settings shows `v1.2.4`; after the user-approved vendor process reload, Health/Linker show adapted and Phone waits for a report.
 - **v1.2.3 build and tests (history, local build pending release):** after removing the duplicated OPPO → iPhone outbound feature, local and public trees compile; 40 host pure-logic tests pass; local APK 529,511 bytes (SHA-256 `c3aee73a…`), public-source rebuild SHA-256 `62ce6a76…`, versionCode 33 / versionName 1.2.3. Installed in place on the device on 2026-12-31 with the project-signed local APK (versionCode 33, data preserved, launches without crashing, version and permissions verified). After unlocking, the UI was verified page by page: Overview / Watch / Settings are normal; the Notifications page keeps only the official-control note and the inbound supplemental allow list / processing records, with no outbound switch or entry; app names plus raw Bundle IDs display correctly; Settings shows `v1.2.3 · build 33`; manual update check returned “GitHub latest is v1.2.2; current v1.2.3 is not lower.”; no crashes; the temporary stay-on setting used for testing was restored.
@@ -112,14 +114,14 @@ Requires JDK 17, Android SDK Platform 37.0, Build-Tools 37.0.0, Python 3 and the
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-The artifact is `app/dist/Tidecross-v1.2.6.apk`. Public builds use a local development certificate; no release private key is included.
+The artifact is `app/dist/Tidecross-v1.2.7.apk`. Public builds use a local development certificate; no release private key is included.
 
 If javac cannot write `.class` files to the checkout drive in your environment, set `TIDECROSS_OUT_DIR` to redirect all outputs to a writable directory:
 
 ```powershell
 $env:TIDECROSS_OUT_DIR = "C:\some\writable\out"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
-# artifact: C:\some\writable\out\dist\Tidecross-v1.2.6.apk
+# artifact: C:\some\writable\out\dist\Tidecross-v1.2.7.apk
 python .\app\tests\run_tests.py
 # test classes: C:\some\writable\out\tests
 ```
@@ -132,7 +134,7 @@ Host-side pure-logic tests (no device, network or APK packaging; needs a JDK, `a
 python .\app\tests\run_tests.py
 ```
 
-Coverage is now 124 cases and includes version comparison, update mirror candidates, notification text masking, Live Update policy, history filters, process-guard heartbeats and iPhone link state, language selection, Bundle ID validation, cleartext-HTTP rejection and the reconnect backoff table. Host-test output also honors `TIDECROSS_OUT_DIR`.
+Coverage is now 133 cases and includes version comparison, update mirror candidates, notification text masking, Live Update policy, history filters, process-guard heartbeats and iPhone link state, language selection, Bundle ID validation, cleartext-HTTP rejection and the reconnect backoff table. Host-test output also honors `TIDECROSS_OUT_DIR`.
 
 ## Support
 

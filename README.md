@@ -1,12 +1,12 @@
 # 汐渡 Tidecross
 
-**v1.2.6** · 面向 ColorOS 17 / Android 17 的独立 LSPosed 应用：守护 Apple Watch 连接，补充 iPhone → OPPO 通知的逐应用放行（OPPO → iPhone 通知完全使用 OPPO 互联官方设置），提供应用名称显示、外观主题、通知图标包、本地通知内容历史、iPhone 连接状态与进程守护，并可在 OPPO 原生号码标记的基础上自动挂断 iPhone 骚扰来电。
+**v1.2.7** · 面向 ColorOS 17 / Android 17 的独立 LSPosed 应用：守护 Apple Watch 连接，补充 iPhone → OPPO 通知的逐应用放行（OPPO → iPhone 通知完全使用 OPPO 互联官方设置），提供应用名称显示、外观主题、通知图标包、本地通知内容历史、iPhone 连接状态、iPhone 断线自动重连与进程守护，并可在 OPPO 原生号码标记的基础上自动挂断 iPhone 骚扰来电。
 
-[English](README.en.md) · [下载 v1.2.6](https://github.com/afive956/Tidecross/releases/tag/v1.2.6)
+[English](README.en.md) · [下载 v1.2.7](https://github.com/afive956/Tidecross/releases/tag/v1.2.7)
 
 > 汐渡 Tidecross 与 OPPO、Apple、小米及 LSPosed 官方均无关联。本项目是独立实现，不包含或分发任何厂商的源码、APK 或资源；自有代码以 **GPL-3.0-only** 发布，详见 [`LICENSE`](LICENSE)。
 
-## v1.2.6 功能
+## v1.2.7 功能
 
 | 功能 | 说明 |
 |---|---|
@@ -23,7 +23,8 @@
 | 按应用控制（iPhone → OPPO 补充） | 可开启「只放行我勾选的应用」，空名单不误放行；处理记录只保存时间、应用标识、判定结果等元数据，最多 **300 条 / 30 天**，展开后支持关键词（应用/结果）与时间范围筛选。OPPO → iPhone 的逐应用名单使用官方设置。 |
 | 外观与界面 | 跟随系统 / 浅色 / 深色主题，可开启「减少模糊效果（更省电）」；自绘汐光玻璃、抗锯齿圆角、实时取样底栏和透明取色的状态栏/小白条。 |
 | 简洁的分层页面 | 概览、手表、通知、设置四页；处理记录、应用列表、通知文字、图标包说明、重连等待时间和连接记录默认折叠，按需展开。 |
-| iPhone 连接状态 | 首页顶部卡片显示 iPhone 是否已连接（由 OPPO 互联进程读取自身 iPhone 连接状态后上报；超过 60 秒未上报显示待确认）。 |
+| iPhone 连接状态 | 首页顶部卡片显示 iPhone 是否已连接（由 OPPO 互联进程读取自身连接状态后上报；超过 60 秒未上报显示待确认）。连接守护与通知设置已合并到「iPhone」页。 |
+| iPhone 断线自动重连 | iPhone 连接断开后等待 5 秒，由 OPPO 互联自己的连接入口发起重连，指数退避、最多 8 次，恢复后清零；可在「iPhone」页开关。只对已验证的宿主版本生效。 |
 | 进程守护 | 首页显示 OPPO 健康、OPPO 互联、电话三个守护进程的在线状态与心跳：每 15 秒上报一次，超过 45 秒无心跳视为未在线；电话进程仅来电时加载，未运行时显示“等待来电加载”。 |
 | 运行检查与反馈 | 设置页检查手表守护上报、通知权限、连接实况显示权限、通知内容历史授权和系统快捷入口；环境信息只含版本、状态与开关，不含序列号、账号或通知内容。 |
 | 模块适配 | 只在已验证的宿主版本上安装反射 Hook：OPPO 健康 `6.13.4`、OPPO 互联 `17.25.6`、电话（InCallUI）`17.8.15`。其他版本会自动跳过 Hook，不盲挂；运行检查「模块适配」与环境信息会显示已适配 / 部分命中 / 适配失败 / 版本未验证 / 等待上报。 |
@@ -59,7 +60,12 @@ LSPosed 作用域：
 
 ## 下载与校验
 
-v1.2.6 正式发布（2026-12-31）：`v1.2.6` / versionCode 36 / build 36，targetSdk / compileSdk 37，minSdk 34，四项权限。
+v1.2.7 正式发布（2026-12-31）：`v1.2.7` / versionCode 37 / build 37，应用包名 **`io.github.afive956.tidecross`**（v1.2.6 及以前为 `org.oppobridge.diagnostic`，**不能覆盖升级**，请先卸载旧版再安装，本机设置与记录不会迁移），targetSdk / compileSdk 37，minSdk 34，四项权限。
+
+- Release 资产：`Tidecross-v1.2.7.apk`（640,103 字节）
+- 项目签名 APK SHA-256：`4e42fd8a86d409d526976ade8916c427b34f6cd85f71980a747f58bab96ee717`（真机安装、验证使用；含 iPhone 断线自动重连、iPhone 守护与通知合并页、应用内更新与国内镜像、v2 UI、中/英双语、进程守护）
+- 公开源码独立构建 SHA-256：`fcee35024ffa5e632c8d025d6b7093b68cc384d8b096817ed8598dff4ddd8389`（640,103 字节，用仓库公开 `build.ps1` 构建，本地开发测试证书）
+- v1.2.6 历史记录：项目签名 `44900d5a…`、公开树 `4a21ff65…`（640,103 字节），见 PROJECT.md
 
 - Release 资产：`Tidecross-v1.2.6.apk`（631,911 字节）
 - 项目签名 APK SHA-256：`44900d5ad508af0e55875188121885e62a6598c447f903f69e2b5638c5a44b16`（真机安装、验证使用；含应用内更新与国内镜像、v2 UI、中/英双语、iPhone 连接状态与进程守护）
@@ -95,9 +101,10 @@ v1.2.6 正式发布（2026-12-31）：`v1.2.6` / versionCode 36 / build 36，tar
 6. **不要做**：不要把「强行停止」当作修复手段；不要清除 OPPO 健康或 OPPO 互联的数据；不需要为了保活反复重启手机。
 7. **连接记录与连接实况**：允许汐渡自启动/后台运行，不要在最近任务里一键清理或强行停止汐渡；被系统停止后打开一次即可恢复上报。自动挂断、自动重连与通知开关已由 Hook 直接读取，不依赖汐渡进程。
 
-## v1.2.6 验证状态与边界
+## v1.2.7 验证状态与边界
 
 - **已验证环境**：OPPO Find X10 Pro Max（PMX110），ColorOS `17.0.2.301(CN01)`，Android 17 / API 37，OPPO 健康 `6.13.4_39b2b02_261224`，OPPO 互联 `17.25.6`，LSPosed 2.2.3；电话相关核对基于 InCallUI `17.8.15`、NumberRecognition `17.20.0`、BlackListApp `17.35.0`。另有用户补充：朋友的 **OPPO Find X9 Ultra 已实装验证 v1.2.2**（系统版本与验证项细节未记录）；**v1.2.6 目前仅在 Find X10 Pro Max 上验证**。其他机型和版本未验证。
+- **v1.2.7 正式发布（2026-12-31）**：包名改为 `io.github.afive956.tidecross`（versionCode 37 / versionName 1.2.7，项目签名不变）；新增 iPhone 断线自动重连（等 5 秒后调 OPPO 互联 `connectByDeviceId`，指数退避最多 8 次，默认开启，可在「iPhone」页关闭）；「通知」页升级为「iPhone」页，顶部合并 iPhone 连接守护卡片，首页保留连接状态。主机测试 **133/133 通过**（新增 9 项 iPhone 重连退避/上限单测）。真机（Find X10 Pro Max / Android 17）：旧包卸载后安装 v1.2.7、旧数据经备份迁移至新包（统计 63/50/42 保留），LSPosed 启用新模块并勾选健康/互联/电话作用域；首页显示 iPhone 已连接、OPPO 健康/OPPO 互联守护在线，模块适配三行均为已适配（11/4/3）；「iPhone」页显示连接状态、最近上报、断线自动重连开关；临时不锁屏已恢复。**待实测**：iPhone 真实断连后的自动重连端到端成功（需真实断开 iPhone 一次）。
 - **v1.2.6 正式发布（2026-12-31）**：新增应用内更新与国内镜像（下载后校验包名、签名证书与 SHA-256，交系统安装确认）、v2 紧凑 UI、中/英双语、历史 300 条/30 天与筛选、iPhone 连接状态、进程守护心跳；文案按官方产品语气打磨。主机测试 **124/124 通过**（含 13 项更新镜像单测与 12 项心跳/连接状态单测）。公开构建 631,911 字节 SHA-256 `4a21ff65…`；项目签名 APK 631,911 字节 SHA-256 `44900d5a…`（四项权限，已覆盖安装真机）。真机（Find X10 Pro Max / Android 17）复验：中文四页、English 切换与回系统、指南与更新卡片文案、iPhone 显示“已连接”、OPPO 健康/互联/电话三个守护进程在线（电话经真实来电加载新版模块后上报心跳“在线 · 9 秒前”）、模块适配三行均为已适配（健康 11 项 / 互联 4 项 / 电话 3 项），logcat 无崩溃；临时不锁屏设置已恢复（30000 / 0 / 5000 / false）。iPhone 断开转为“未连接”的分支未在真机触发（需真实断开 iPhone），由主机单测覆盖逻辑。
 - **v1.2.4 构建与测试（历史，本地构建未发布）**：新增 Hook 版本门控 `HookVersionGate`（仅对已验证的 OPPO 健康 6.13.4 / OPPO 互联 17.25.6 / 电话 17.8.15 安装 Hook，未验证版本跳过并在运行检查与环境信息提示），Linker/CallGuard/Health 的 hook-ok/hook-miss 汇总上报，运行检查新增「Hook 适配」三行；主机测试 60/60 通过；公开树独立构建 537,703 字节 SHA-256 `bb66bef7…`（D 盘仓库另一次构建 `80ce196a…`），项目签名 APK 537,703 字节 SHA-256 `a4cf204c…`，versionCode 34 / versionName 1.2.4。已在真机覆盖安装并核对：设置页 `v1.2.4`、经用户同意重载厂商进程后健康/互联显示已适配、电话等待上报。
 - **v1.2.4 构建与测试（待发布，已完成真机安装与部分复验）**：新增 Hook 版本门控 `HookVersionGate`（仅对已验证的 OPPO 健康 6.13.4 / OPPO 互联 17.25.6 / 电话 17.8.15 安装 Hook，未验证版本跳过并在运行检查与环境信息提示），Linker/CallGuard/Health 的 hook-ok/hook-miss 汇总上报，运行检查新增「Hook 适配」三行；主机测试 60/60 通过；公开树独立构建 537,703 字节 SHA-256 `bb66bef7…`（D 盘仓库另一次构建 `80ce196a…`），项目签名 APK 537,703 字节 SHA-256 `a4cf204c…`，versionCode 34 / versionName 1.2.4。已用项目签名 APK 在真机覆盖安装（数据保留、无崩溃）：设置页显示 `v1.2.4`，环境信息含三包版本与 Hook 适配状态；经用户同意重载厂商进程后，运行检查显示 `OPPO 健康 6.13.4_39b2b02_261224 · 已适配（11 项）`、`OPPO 互联 17.25.6 · 已适配（4 项）`；`电话 · 等待上报`（InCallUI 未自动启动，需下一次真实来电加载新模块后验证）。
@@ -121,14 +128,14 @@ v1.2.6 正式发布（2026-12-31）：`v1.2.6` / versionCode 36 / build 36，tar
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-产物为 `app/dist/Tidecross-v1.2.6.apk`。公开构建使用本地开发密钥；仓库不包含发布签名私钥。
+产物为 `app/dist/Tidecross-v1.2.7.apk`。公开构建使用本地开发密钥；仓库不包含发布签名私钥。
 
 如果当前环境的 javac 无法向源码所在磁盘写 `.class`（例如源码位于只读/受限制的盘符），可用环境变量 `TIDECROSS_OUT_DIR` 把中间文件和产物重定向到可写目录：
 
 ```powershell
 $env:TIDECROSS_OUT_DIR = "C:\some\writable\out"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
-# 产物在 C:\some\writable\out\dist\Tidecross-v1.2.6.apk
+# 产物在 C:\some\writable\out\dist\Tidecross-v1.2.7.apk
 python .\app\tests\run_tests.py
 # 测试输出在 C:\some\writable\out\tests
 ```
@@ -141,7 +148,7 @@ python .\app\tests\run_tests.py
 python .\app\tests\run_tests.py
 ```
 
-当前共 124 项，覆盖版本比较、更新镜像候选、通知文本遮蔽、连接实况策略、历史筛选策略、进程守护心跳与 iPhone 连接状态策略、语言选择、Bundle ID 校验、HTTP 明文拒绝与重连退避表。同样支持 `TIDECROSS_OUT_DIR` 重定向测试编译输出。
+当前共 133 项，覆盖版本比较、更新镜像候选、通知文本遮蔽、连接实况策略、历史筛选策略、进程守护心跳与 iPhone 连接状态策略、语言选择、Bundle ID 校验、HTTP 明文拒绝与重连退避表。同样支持 `TIDECROSS_OUT_DIR` 重定向测试编译输出。
 
 ## 支持作者
 

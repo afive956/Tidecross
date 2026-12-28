@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.oppobridge.diagnostic">
+    package="io.github.afive956.tidecross">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
@@ -20,7 +20,7 @@
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
-            android:name=".DiagnosticActivity"
+            android:name="org.oppobridge.diagnostic.DiagnosticActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -28,21 +28,21 @@
             </intent-filter>
         </activity>
         <provider
-            android:name=".BridgeProvider"
+            android:name="org.oppobridge.diagnostic.BridgeProvider"
             android:authorities="org.oppobridge.watchbridge.bridge"
             android:exported="true"
             android:grantUriPermissions="false" />
         <receiver
-            android:name=".WatchLiveDismissReceiver"
+            android:name="org.oppobridge.diagnostic.WatchLiveDismissReceiver"
             android:exported="false" />
         <receiver
-            android:name=".IconImportCancelReceiver"
+            android:name="org.oppobridge.diagnostic.IconImportCancelReceiver"
             android:exported="false" />
         <activity
-            android:name=".GuideActivity"
+            android:name="org.oppobridge.diagnostic.GuideActivity"
             android:exported="false" />
         <service
-            android:name=".TideContentListenerService"
+            android:name="org.oppobridge.diagnostic.TideContentListenerService"
             android:label="汐渡通知内容归档"
             android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

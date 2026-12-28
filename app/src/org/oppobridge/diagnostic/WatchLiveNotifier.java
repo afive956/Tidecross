@@ -29,8 +29,8 @@ final class WatchLiveNotifier {
     static final String PREF_SEQUENCE = "watch_live_session_seq";
     static final String PREF_SIGNATURE = "watch_live_last_signature";
     static final String PREF_LAST_POST = "watch_live_last_post_elapsed";
-    static final String ACTION_DISMISSED = "org.oppobridge.diagnostic.action.WATCH_LIVE_DISMISSED";
-    static final String ACTION_STOP_AUTO = "org.oppobridge.diagnostic.action.WATCH_LIVE_STOP_AUTO";
+    static final String ACTION_DISMISSED = "io.github.afive956.tidecross.action.WATCH_LIVE_DISMISSED";
+    static final String ACTION_STOP_AUTO = "io.github.afive956.tidecross.action.WATCH_LIVE_STOP_AUTO";
     static final String EXTRA_SESSION = "watch_live_session";
 
     static final String SHORT_TEXT = "恢复中";

@@ -154,6 +154,8 @@ public final class BridgeProvider extends ContentProvider {
                     Bundle out = new Bundle();
                     out.putBoolean("auto_reconnect",
                             prefs().getBoolean("auto_reconnect", true));
+                    out.putBoolean("iphone_auto_reconnect",
+                            prefs().getBoolean("iphone_auto_reconnect", true));
                     out.putBoolean("notification_unlock",
                             prefs().getBoolean("notification_unlock", false));
                     out.putBoolean("call_guard_enabled",
@@ -340,7 +342,8 @@ public final class BridgeProvider extends ContentProvider {
                     if (extras == null) return null;
                     String state = extras.getString("state", "");
                     if (!TideGuardMonitor.STATE_CONNECTED.equals(state)
-                            && !TideGuardMonitor.STATE_DISCONNECTED.equals(state)) {
+                            && !TideGuardMonitor.STATE_DISCONNECTED.equals(state)
+                            && !TideGuardMonitor.STATE_CONNECTING.equals(state)) {
                         return null;
                     }
                     synchronized (LOCK) {
@@ -348,6 +351,7 @@ public final class BridgeProvider extends ContentProvider {
                             JSONObject record = new JSONObject();
                             record.put("state", state);
                             record.put("time", extras.getLong("time", 0L));
+                            record.put("attempts", extras.getInt("attempts", 0));
                             record.put("source", extras.getString("source", ""));
                             prefs().edit().putString("iphone_link_json", record.toString()).apply();
                         } catch (Throwable ignored) {
@@ -370,6 +374,7 @@ public final class BridgeProvider extends ContentProvider {
                         out.putInt("attempts", p.getInt("attempts", 0));
                         out.putLong("retry_dispatched", p.getLong("retry_dispatched", 0L));
                         out.putBoolean("auto_reconnect", p.getBoolean("auto_reconnect", true));
+                        out.putBoolean("iphone_auto_reconnect", p.getBoolean("iphone_auto_reconnect", true));
                         out.putBoolean("watch_live_enabled", p.getBoolean(WatchLiveNotifier.PREF_ENABLED, false));
                         out.putBoolean("call_guard_enabled", p.getBoolean("call_guard_enabled", false));
                         out.putBoolean("notification_unlock", p.getBoolean("notification_unlock", false));
@@ -399,6 +404,16 @@ public final class BridgeProvider extends ContentProvider {
                     }
                     Bundle out = new Bundle();
                     out.putBoolean("auto_reconnect", enabled);
+                    return out;
+                }
+                case "set_iphone_auto_reconnect": {
+                    requireOwnUid();
+                    boolean enabled = extras == null || extras.getBoolean("enabled", true);
+                    synchronized (LOCK) {
+                        prefs().edit().putBoolean("iphone_auto_reconnect", enabled).apply();
+                    }
+                    Bundle out = new Bundle();
+                    out.putBoolean("iphone_auto_reconnect", enabled);
                     return out;
                 }
                 case "set_watch_live_enabled": {

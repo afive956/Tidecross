@@ -18,7 +18,7 @@ import java.io.OutputStream;
  * first and the system settings page is opened when it is not granted.
  */
 final class TideUpdateInstaller {
-    static final String ACTION_RESULT = "org.oppobridge.diagnostic.UPDATE_INSTALL_RESULT";
+    static final String ACTION_RESULT = "io.github.afive956.tidecross.UPDATE_INSTALL_RESULT";
 
     private TideUpdateInstaller() {
     }

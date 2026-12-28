@@ -219,6 +219,17 @@ public final class PureLogicTest {
         check("iphone link future unkguardNown", "UNKNOWN".equals(
                 TideGuardMonitor.iphoneLinkState(true, guardNow + 1000L, true, guardNow)));
 
+        // iPhone reconnect guard: bounded budget and backoff table (5s, 15s, 30s, 60s, 120s, 300s).
+        check("iphone guard max attempts", TideGuardMonitor.IPHONE_MAX_ATTEMPTS == 8);
+        check("iphone backoff 0", TideGuardMonitor.iphoneBackoffMs(0) == 5000L);
+        check("iphone backoff 1", TideGuardMonitor.iphoneBackoffMs(1) == 15000L);
+        check("iphone backoff 2", TideGuardMonitor.iphoneBackoffMs(2) == 30000L);
+        check("iphone backoff 3", TideGuardMonitor.iphoneBackoffMs(3) == 60000L);
+        check("iphone backoff 4", TideGuardMonitor.iphoneBackoffMs(4) == 120000L);
+        check("iphone backoff 5", TideGuardMonitor.iphoneBackoffMs(5) == 300000L);
+        check("iphone backoff capped", TideGuardMonitor.iphoneBackoffMs(9) == 300000L);
+        check("iphone attempt timeout", TideGuardMonitor.IPHONE_ATTEMPT_TIMEOUT_MS == 45000L);
+
         System.out.println("TOTAL passed=" + passed + " failed=" + failed);
         if (failed != 0) System.exit(1);
     }
