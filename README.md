@@ -2,7 +2,7 @@
 
 原名 **OPLink-Bridge**。面向 ColorOS 17 / Android 17 的独立 LSPosed 实验应用，包名仍为 `org.oppobridge.diagnostic`：守护 OPPO 健康与 Apple Watch 的连接，对 OPPO 互联的 iPhone 通知本地判断做可控放行，并用自主绘制的「汐光玻璃」界面管理状态、名单与历史。
 
-> **当前状态：v0.8.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。`v0.*` 只用于测试；只有完成后续功能和回归后才使用 `v1.0.0`。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
+> **当前状态：v0.9.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。本版在真机上打通了 **Android 原生 Live Updates → ColorOS 17 流体云胶囊** 的公共 API 路线；仍然只用于测试，只有完成后续真实场景绑定与回归后才使用 `v1.0.0`。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
 
 ## 当前能力
 
@@ -14,9 +14,22 @@
 | 四页管理界面 | 原生 Android Views，无第三方 UI 库 | 概览、手表、通知、设置；系统深浅色与历史持久化 |
 | 按应用强制名单、受控双向并行 | v0.7 逻辑 | 空名单不误放行，勾选后只放行目标；双向同时开启时受控样本无回环 |
 | 汐渡 / Tidecross 品牌与汐光玻璃 | v0.8 平台图形，无 OPPO 非公开 API | 真机浅色 / 深色外观、启动图标、悬浮底栏与滚动实时磨砂 |
-| 本应用通知实验室 | Android 标准通知 | 用户明确点击后才请求通知权限并发送临时普通通知；未显示为流体云 |
+| Android 原生实时通知 | Android 16 QPR1+/17 的公共 Live Updates API；无 OPPO 私有 SDK | **v0.9 真机已验证**：用户点按的 60 秒探测被系统设为 `PROMOTED_ONGOING`，退到后台后 ColorOS 状态栏出现「汐渡图标 + 探测中」流体云胶囊 |
+| 普通通知对照 | Android 标准状态通知 | 与实时通知同一应用、同一用户；仅 `ONLY_ALERT_ONCE` / `AUTO_CANCEL`，不请求提升、无胶囊；用于排除「只是普通通知加样式」的误判 |
 
 实测环境：ColorOS `17.0.2.301(CN01)`、Android 17、OPPO 健康 `6.13.3_cca23a1_261221`、OPPO 互联 `17.25.6`、LSPosed 2.2.3。其他版本可能改变私有方法签名或界面资格策略，需要重新核对；Hook miss 会安全跳过，不会假装成功。
+
+## v0.9 原生 Live Updates：流体云路线更正与实测
+
+**路线更正。** v0.8 只核查了 OPPO 的 Seedling / 泛在服务私有链路，因此把「需要商务资格」写成了唯一路径，这个结论不完整。Android 16+ 还提供面向普通应用的公开 Live Updates / promoted ongoing 通知接口；在 ColorOS 17 上，这条公共路线确实可以进入流体云。v0.9 的目标就是把这条路线做成可重复、可读回真实状态的实验。
+
+- **官方条件**：[Android Live Updates 文档](https://developer.android.com/develop/ui/views/notifications/live-update)要求声明非运行时权限 `android.permission.POST_PROMOTED_NOTIFICATIONS`，通知为 `ongoing`、有 `contentTitle`、无自定义 RemoteViews / 非小组摘要 / 非 colorized，渠道不低于 `IMPORTANCE_MIN`，样式为标准/BigText/Call/ProgressStyle，并通过 `setRequestPromotedOngoing(true)`（或 `EXTRA_REQUEST_PROMOTED_ONGOING`）请求提升。可通过 `NotificationManager.canPostPromotedNotifications()` 查询当前资格，`Notification.hasPromotableCharacteristics()` 检查结构，系统置位的 `Notification.FLAG_PROMOTED_ONGOING` 可作为真实结果。
+- **本机不用商务资格，但需要一个应用级系统开关。** v0.9 安装包声明 `POST_PROMOTED_NOTIFICATIONS` 后，安装权限为 granted，但 ColorOS 17 仍把该应用的 `流体云显示实时活动` 默认为关；此时 `canPostPromotedNotifications()` 返回 false。界面提供「打开系统通知 / 实时活动设置」按钮进入 ColorOS 的设置页。用户为汐渡打开 `流体云显示实时活动` 后，`cmd appops get` 的 UID 模式为 `allow`、`canPostPromotedNotifications()` 为 true，随后探测立即被系统提升。同页的 `置顶通知` 开关保持关闭，没有使用 Root、LSPosed 改系统配置、签名级权限、白名单或私有 SystemUI 类。
+- **实现**：新增 `NativeLiveNotifications.java`。主程序仍用 API 34 SDK 构建；从 API 36 + 方法存在性开始做运行时门控，通过反射调用 API 36/36.1/37 才有的方法，旧系统会禁用按钮并说明原因，不会崩溃或伪报。探测渠道 `tidecross_live_update_probe`、通知 ID 8802、importance LOW；`ProgressStyle` 为不确定进度并带汐渡追踪图标，`shortCriticalText=探测中`，`category=progress`，`ongoing=true`，`setRequestPromotedOngoing(true)`，`setTimeoutAfter(60000)`。只允许用户点按后发一次 60 秒临时探测，不启动前台服务、不常驻、不反复提醒。
+- **真机证据（ColorOS 17.0.2.301 / Android 17 / API 37）**：触发后约 0.9 秒，应用内从平台查询到 `canPostPromotedNotifications=true`、`hasPromotableCharacteristics=true` 与已置位的 `FLAG_PROMOTED_ONGOING`。`dumpsys notification --noredact` 的 8802 记录显示 `importance=2`、`channel=tidecross_live_update_probe`、`flags=ONGOING_EVENT|ONLY_ALERT_ONCE|PROMOTED_ONGOING`、`category=progress`、`android.requestPromotedOngoing=true`、`android.shortCriticalText=探测中`。通知栏中它位于顶部，呈默认展开的深色进度卡片和波浪追踪图标。
+- **前台与后台**：本机前台时应用卡片显示「系统已提升」；退到桌面后约 0.75 秒和随后约 1.8 秒两次真实截图均在屏幕顶部中央出现黑色胶囊：左侧汐渡小图标，右侧「探测中」。约 60 秒超时后胶囊消失、通知列表不再有 8802；点应用内「撤回原生实时通知」也会立即取消。前台未显示胶囊并不等于没提升，系统选择在应用离开前台后露出状态栏胶囊。
+- **普通通知对照（关键反证）**：在 `canPostPromotedNotifications=true`、流体云开关已经允许之后，再发同一应用的普通 status 通知（ID 8801）。系统记录只有 `ONLY_ALERT_ONCE|AUTO_CANCEL`、`category=status`、`importance=3`，无 `ongoing`/`PROMOTED_ONGOING`。前台与后台的状态栏只出现普通汐渡应用图标，顶部中央没有胶囊；普通通知仍不会仅因权限允许或退到后台就自动变流体云。
+- **价值与边界**：这条公开路线解决的是「应用有可提升的实时活动时，怎样合规进入 Android 原生状态栏胶囊 / ColorOS 流体云」，不需要先签 OPPO 泛在服务商务合同。它仍不是任意通知都能变卡：必须满足结构条件、由用户开启该应用的系统开关，最终是否呈现、怎样呈现由 ColorOS 决定；本机实测不能保证所有 ColorOS 版本/主题都相同。v0.9 是**用户主动发起的能力探测**，还没有自动绑定「Apple Watch 正在恢复连接」等真实长期活动，也没有做成常驻服务。后者是下一步目标，仍保持 `v0.*`。
 
 ## v0.8 汐光玻璃与「汐渡」品牌
 
@@ -30,10 +43,9 @@
 
 - 本机 `com.android.systemui` 内确实存在 `FluidGlassTileDrawable` 一类「FluidGlass」控件；`com.oplus.uxdesign` 也包含 COUI 材质效果。但本轮只读核查看到前者位于 SystemUI 内部，后者不是可供第三方普通应用 `uses-library` 的共享库，且相关 API 不是公开 SDK。因此没有把内部类名包装成「已接入 OPPO 原生液态玻璃 API」。
 - 本应用实际使用的是 Android 平台公开能力：`RenderEffect` 做环境光图层的 GPU 模糊，透明系统栏与 `WindowManager` 的跨窗口背景模糊（设备支持时）让本应用窗口背后虚化，以及完全自写的 Canvas 玻璃表面与实时底栏合成。
-- **流体云（ColorOS 内部称泛在卡片 / Seedling）是另一条需要授权的服务链路，不是普通 `NotificationManager.notify` 的另一个样式。** OPPO 的 `SeedlingSupportSDK` 文档将泛在卡片/流体云作为面向第三方、须联系 OPPO 申请泛在服务的 SDK；接入前要确认服务形态、开发者 ID、应用 AppID、企业认证等，卡片模板由 OPPO 平台下发。没有资格的应用不能仅靠本地 APK 取得系统胶囊、实况通知入口。
-- 本机只读查看确认：系统实况通知由 SystemUI 的插件返回 `liveAlertShowFlag`，另有按包/服务 ID/通知 ID 的 `fluid_seeding_notification` 映射。观察时该映射只有系统分享与录屏条目，不包含本应用；本应用也没有 OPPO 开发者账号、AppID、下发模板或签名级服务。
-- 通知页新增 **实况通知资格** 卡片，明确显示「未接入系统流体云」。它只提供用户主动点击的普通通知探测（标准通知 ID 8801，2 分钟自动撤回），不伪造实况卡片、不注入系统配置，也不宣称普通通知会被提升为流体云。
-- 真机结果：用户允许通知后，本应用发出的标准通知出现在普通通知栏 / 状态栏小图标；应用在前台以及退出到桌面后台后均没有胶囊或流体云，用户也确认未看到流体云。后台只是实况信息的展示时机之一，不是触发创建的条件；要获得真正的流体云，仍需走 OPPO 的泛在服务/实况模板资格与下发流程。
+- OPPO 的 `SeedlingSupportSDK` / 泛在服务是**另一条**需要商务资格、AppID 和模板下发的私有接入路线；本应用仍未接入它，也不使用它的内部类。但 v0.8 当时把它当成通往流体云的唯一路线，遗漏了 v0.9 验证成功的 Android 公共 Live Updates 路线。
+- 本机只读查看确认过 SystemUI 的 `liveAlertShowFlag` / `fluid_seeding_notification` 旧私有链路中当时没有汐渡；v0.9 也没有改这些系统值、伪造包名或伪装成已获批服务。真正起作用的只有公共权限、原生通知结构和用户打开的「流体云显示实时活动」开关。
+- v0.8 的旧普通通知探测（ID 8801）在 v0.9 保留并改名为「普通通知对照」，现在会显示真实活跃/撤回状态和撤回按钮。它仍然只是普通通知；是否成为 Live Update 只看系统的 `PROMOTED_ONGOING` 标志与真实界面，不靠文案宣称。
 
 ## v0.6–v0.7 管理能力（继续保留）
 
@@ -41,7 +53,7 @@
 
 - **概览**：Apple Watch 渐变状态卡、双方向桥接摘要、原生重连 / 成功恢复 / 检测断开统计、守护摘要、最近动态。
 - **手表**：自动重连、恢复策略（首轮 5 秒；退避 15/30/60/120/300 秒；最多 8 次；原生请求 44 秒 / 守护 46.5 秒判定）、统计与事件历史。
-- **通知**：入站/出站实验、高级双向并行许可、互斥警告、累计放行/绕过、按方向的选择性应用名单、事件历史、实况通知资格与本应用通知实验室。
+- **通知**：入站/出站实验、高级双向并行许可、互斥警告、累计放行/绕过、按方向的选择性应用名单、事件历史、Android Live Updates 原生探测与普通通知对照。
 - **设置**：事件与累计统计、带确认框的清空、应用版本/包名/作用域/界面说明、打开 OPPO 健康、关于与限制。
 
 界面通过带 UID 校验的进程内 Provider 每秒读快照；配置、事件或连接状态变化时重建当前页。事件最多 120 条，只存时间、应用标识、判定结果，**不保存通知标题、正文或验证码**。相同元数据 1.5 秒内重复上报只记一次。清空统计/历史不改变功能开关、名单或系统设置。
@@ -65,7 +77,7 @@
 
 实测环境为已 Root（KernelSU/Magisk）且安装支持 libxposed API 101 的 LSPosed；项目实测 LSPosed 2.2.3 / API 102。**请勿为此项目硬重启手机；临时 Root 或模块环境的重启策略由使用者自行确认。**
 
-APK 只声明 Android 13+ 的 `POST_NOTIFICATIONS` 权限，且仅在用户点击「发送本应用普通测试通知」时请求；不申请网络、蓝牙、存储或 Root 权限，不含常驻前台服务。安装后 LSPosed 中启用应用（桌面名 **汐渡**），作用域为：
+APK 声明 Android 13+ 的运行时权限 `POST_NOTIFICATIONS`（仅在用户点击通知实验按钮时请求），以及 `POST_PROMOTED_NOTIFICATIONS`（Android 16 QPR1+/17 的普通安装权限，用户仍可在 ColorOS 应用设置中开启或关闭「流体云显示实时活动」）。不申请网络、蓝牙、存储或 Root 权限，不含常驻前台服务。安装后 LSPosed 中启用应用（桌面名 **汐渡**），作用域为：
 
 - `com.heytap.health`（OPPO 健康）
 - `com.oplus.linker`（OPPO 互联）
@@ -80,13 +92,13 @@ $env:ANDROID_HOME = 'C:\path\to\android-sdk'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-产物为 `app/dist/Tidecross-v0.8.0-alpha.apk`。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
+产物为 `app/dist/Tidecross-v0.9.0-alpha.apk`。构建仍只需要 JDK 17、Android SDK Platform 34 与 Build-Tools 34.0.0；API 36.1/37 的 Live Updates 方法由运行时反射调用并有版本门控，不需要下载新平台才能编译。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
 
 ## 已知边界
 
 - 通知实验只改变 OPPO 本机布尔判断，不改变媒体/进度/摘要/未接来电等原生过滤，不保证 iPhone 未发 ANCS、连接中断或云端拒绝时能展示；不做完整通知正文历史、自定义图标包、原生白名单整表替换。
 - 未实现或声称支持 MiLink Bridge 的 HFP 录音/续接、短信、拨号器、折叠屏等小米专属能力。
-- 流体云官方接入仍受 OPPO 服务资格、模板与版本策略约束；本仓库没有申请到该资格，也没有伪造系统实况通知。
+- v0.9 已验证 Android 公共 Live Updates 可被本机 ColorOS 17 呈现为流体云，但当前只实现用户点按的 60 秒探测；尚未把真实 Apple Watch 恢复状态、通知解析或长期后台任务接到这条通道。OPPO 私有 Seedling 服务的商务接入、模板下发仍未取得；其他 ColorOS 版本、主题、锁屏/AOD、冷启动/进程被杀以及低端机型的表现均未覆盖。
 - 汐光玻璃为自绘材质；底栏模糊是应用内实时采样重绘，不是 OPPO 私有的玻璃 API，也未对所有主题、动态壁纸、旋转与外屏做回归。
 - 仅针对上述实际版本完成验证；未做安全性认证。Root、LSPosed 与实验 Hook 存在系统稳定性风险，请先备份并仅在备用环境尝试。
 

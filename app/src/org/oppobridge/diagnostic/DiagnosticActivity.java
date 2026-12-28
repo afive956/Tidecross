@@ -58,13 +58,16 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.8.0-alpha";
-    private static final int BUILD_NUMBER = 15;
+    private static final String VERSION_LABEL = "v0.9.0-alpha";
+    private static final int BUILD_NUMBER = 16;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
     private static final int PROBE_ID = 8801;
     private static final int REQUEST_NOTIFY = 801;
+    private static final int REQUEST_NONE = 0;
+    private static final int REQUEST_PROBE = 1;
+    private static final int REQUEST_LIVE = 2;
     private static final String UI_LOG_TAG = "TidecrossUi";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -84,7 +87,10 @@ public final class DiagnosticActivity extends Activity {
     private String shownState = "";
     private boolean shownAuto, shownIn, shownOut;
     private boolean shownAllowBoth, shownInOnly, shownOutOnly;
-    private boolean pendingProbe, probeSent, probeDenied;
+    private int pendingNotifyRequest = REQUEST_NONE;
+    private boolean probeSent, probeDenied, liveDenied;
+    private String liveError = "";
+    private boolean shownProbeActive, shownLiveActive, shownLivePromoted, shownCanPromote, shownPlatformCapable;
     private boolean platformBackdropBlur;
     private TideVisuals.Backdrop backdropView;
     private TideVisuals.GlassDrawable dockGlass;
@@ -106,9 +112,15 @@ public final class DiagnosticActivity extends Activity {
                     handler.postDelayed(this, 1500L);
                     return;
                 }
+                DiagnosticActivity activity = DiagnosticActivity.this;
+                NativeLiveNotifications.State liveState = NativeLiveNotifications.inspect(activity);
                 if (shownTab != currentTab || s.revision != shownRevision || !s.state.equals(shownState)
                         || s.autoReconnect != shownAuto || s.inbound != shownIn || s.outbound != shownOut
-                        || s.allowBoth != shownAllowBoth || s.inboundOnly != shownInOnly || s.outboundOnly != shownOutOnly) {
+                        || s.allowBoth != shownAllowBoth || s.inboundOnly != shownInOnly || s.outboundOnly != shownOutOnly
+                        || NativeLiveNotifications.hasActive(activity, PROBE_ID) != shownProbeActive
+                        || liveState.active != shownLiveActive || liveState.promoted != shownLivePromoted
+                        || NativeLiveNotifications.canPostPromoted(activity) != shownCanPromote
+                        || NativeLiveNotifications.isPlatformCapable() != shownPlatformCapable) {
                     renderCurrent(true);
                 } else {
                     applyHero(s);
@@ -344,6 +356,12 @@ public final class DiagnosticActivity extends Activity {
         shownAllowBoth = s.allowBoth;
         shownInOnly = s.inboundOnly;
         shownOutOnly = s.outboundOnly;
+        NativeLiveNotifications.State liveState = NativeLiveNotifications.inspect(this);
+        shownProbeActive = NativeLiveNotifications.hasActive(this, PROBE_ID);
+        shownLiveActive = liveState.active;
+        shownLivePromoted = liveState.promoted;
+        shownCanPromote = NativeLiveNotifications.canPostPromoted(this);
+        shownPlatformCapable = NativeLiveNotifications.isPlatformCapable();
 
         addHeader();
         switch (currentTab) {
@@ -592,39 +610,151 @@ public final class DiagnosticActivity extends Activity {
         content.addView(privacy, margins(4, 14, 4, 0));
 
         addSpace(20);
-        addLabel("实况通知资格");
-        content.addView(selfNotificationCard());
+        addLabel("原生实时通知 · LIVE UPDATES");
+        content.addView(liveNotificationCard());
+        addSpace(20);
+        addLabel("普通通知对照");
+        content.addView(ordinaryNotificationCard());
     }
 
     /**
-     * A normal app notification is useful as a probe, but it is not a Fluid Cloud card.
-     * This card keeps the distinction visible and only posts when the user explicitly taps.
+     * The public Android 16+ route: a properly styled ongoing notification can request system
+     * promotion. ColorOS may render that native promotion as its own fluid capsule. All state
+     * shown here comes from platform capability queries or the posted notification flags.
      */
-    private LinearLayout selfNotificationCard() {
+    private LinearLayout liveNotificationCard() {
         LinearLayout c = card();
+        boolean supported = NativeLiveNotifications.isPlatformCapable();
+        boolean allowed = NativeLiveNotifications.canPostPromoted(this);
+        NativeLiveNotifications.State live = NativeLiveNotifications.inspect(this);
+
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.HORIZONTAL);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = textView("本应用通知", 17, text, true);
+        TextView title = textView("Android Live Updates", 17, text, true);
         heading.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView badge = textView("未接入系统流体云", 11, orange, true);
+        String badgeText;
+        int badgeColor;
+        int badgeBack;
+        if (!supported) {
+            badgeText = "本机接口不可用";
+            badgeColor = orange; badgeBack = orangeSoft;
+        } else if (live.active && live.promoted) {
+            badgeText = "系统已提升";
+            badgeColor = green; badgeBack = greenSoft;
+        } else if (live.active) {
+            badgeText = "已发送 · 待提升";
+            badgeColor = orange; badgeBack = orangeSoft;
+        } else if (allowed) {
+            badgeText = "允许请求提升";
+            badgeColor = green; badgeBack = greenSoft;
+        } else {
+            badgeText = "需开启系统实时活动";
+            badgeColor = orange; badgeBack = orangeSoft;
+        }
+        TextView badge = textView(badgeText, 11, badgeColor, true);
         badge.setPadding(dp(9), dp(5), dp(9), dp(5));
-        badge.setBackground(rounded(orangeSoft, 15));
+        badge.setBackground(rounded(badgeBack, 15));
+        heading.addView(badge);
+        c.addView(heading, margins(1, 9, 1, 0));
+
+        TextView body = textView(
+                "路线更正：除了需要商务准入的 OPPO SeedlingSupportSDK，Android 16+ 还为普通应用提供公开的 Live Updates / promoted ongoing 通知接口。ColorOS 17 可以选择将它呈现为流体云 / 实况胶囊；是否提升仍由系统决定，应用只发出请求并读取真实标志，不伪造结果。",
+                13, sub, false);
+        body.setLineSpacing(0f, 1.22f);
+        c.addView(body, margins(1, 10, 1, 6));
+        addDivider(c);
+        addInfoRow(c, "原生接口", supported
+                ? "Android " + Build.VERSION.SDK_INT + " · 可调用" : "未检测到 promoted ongoing 接口", supported ? green : orange);
+        addDivider(c);
+        addInfoRow(c, "系统允许提升", allowed
+                ? "是 · canPostPromotedNotifications" : "否 · 需在系统中允许实时活动", allowed ? green : orange);
+        if (live.active) {
+            addDivider(c);
+            addInfoRow(c, "系统提升标志", live.promoted
+                    ? "FLAG_PROMOTED_ONGOING 已置位" : "未置位 · 当前仅普通常驻", live.promoted ? green : orange);
+            addDivider(c);
+            addInfoRow(c, "结构校验", live.promotable ? "hasPromotableCharacteristics=true" : "未通过或不可查询",
+                    live.promotable ? green : orange);
+        }
+
+        Button action = new Button(this);
+        if (!supported) {
+            action.setText("当前系统不支持原生实时通知");
+        } else if (live.active) {
+            action.setText("撤回原生实时通知");
+        } else if (!allowed) {
+            action.setText("打开系统通知 / 实时活动设置");
+        } else {
+            action.setText("开始 60 秒原生实时通知探测");
+        }
+        action.setAllCaps(false);
+        action.setTextSize(15);
+        action.setTextColor(Color.WHITE);
+        action.setTypeface(Typeface.DEFAULT_BOLD);
+        action.setEnabled(supported);
+        action.setBackground(TideVisuals.accentButton(this,
+                dark ? Color.rgb(38, 159, 233) : Color.rgb(20, 126, 221),
+                dark ? Color.rgb(76, 111, 235) : Color.rgb(24, 88, 190), 19f));
+        action.setAlpha(supported ? 1f : 0.5f);
+        action.setOnClickListener(v -> {
+            if (live.active) cancelLiveProbe();
+            else if (!allowed) openLivePromotionSettings();
+            else requestLiveProbe();
+        });
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        ap.topMargin = dp(13);
+        c.addView(action, ap);
+
+        String state;
+        int stateColor = sub;
+        if (!supported) {
+            state = "此路线需要 Android 16 QPR2 / Android 17 的 promoted ongoing 接口；当前设备只能使用普通通知。";
+        } else if (!allowed) {
+            state = "系统尚未允许汐渡请求提升。点上方按钮进入系统设置，开启“流体云显示实时活动”（或等效的实时动态 / 置顶通知选项）后，返回本页会自动复查；本应用不会绕过系统开关。";
+            stateColor = orange;
+        } else if (live.active) {
+            state = live.promoted
+                    ? "这条探测通知正由系统提升显示，最长 60 秒后自动撤回；你也可以现在撤回或下拉通知栏提前移除。"
+                    : "探测通知已发出，暂未读到提升标志；系统可能仍在处理、用户关闭了实时动态，或 ColorOS 没有提升它。";
+            stateColor = live.promoted ? green : orange;
+        } else if (liveDenied) {
+            state = "没有普通通知权限，无法发送原生实时通知。请再次点按并在系统对话框允许通知。";
+            stateColor = orange;
+        } else if (!liveError.isEmpty()) {
+            state = liveError;
+            stateColor = red;
+        } else {
+            state = "仅在你点按时发送一次 60 秒的临时探测通知，不启动前台服务、不常驻，也不会自动反复提醒。";
+        }
+        TextView status = textView(state, 12, stateColor, false);
+        status.setLineSpacing(0f, 1.2f);
+        c.addView(status, margins(2, 10, 2, 10));
+        return c;
+    }
+
+    /** Standard notification control: same author/user, but no promotion request or rich style. */
+    private LinearLayout ordinaryNotificationCard() {
+        LinearLayout c = card();
+        boolean active = NativeLiveNotifications.hasActive(this, PROBE_ID);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = textView("普通状态通知", 17, text, true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView badge = textView(active ? "普通通知活跃中" : "不请求系统提升", 11, active ? accent : sub, true);
+        badge.setPadding(dp(9), dp(5), dp(9), dp(5));
+        badge.setBackground(rounded(active ? accentSoft : divider, 15));
         heading.addView(badge);
         c.addView(heading, margins(1, 9, 1, 0));
         TextView body = textView(
-                "OPPO 流体云（系统内部称泛在卡片 / 实况通知）不是普通通知的样式，也不是设置一个通知开关就能获得。当前 ColorOS 由受信的系统插件与已下发的业务模板决定哪些服务可以成为实况通知；汐渡尚未取得 OPPO 泛在服务资格。",
+                "对照用。下面只发标准 status 通知，使用 BigTextStyle，不设置 ongoing / promoted 请求，也没有 ProgressStyle，临时显示 2 分钟。即使它与实时通知同时存在，系统也不应把它当作 Live Update。",
                 13, sub, false);
         body.setLineSpacing(0f, 1.22f);
         c.addView(body, margins(1, 10, 1, 0));
-        TextView distinction = textView(
-                "普通通知仍然可用：下面的按钮只发送一条汐渡自己的普通通知，临时显示 2 分钟，用来核对它没有被系统提升为胶囊或流体云。它不会冒充系统实况通知。",
-                13, sub, false);
-        distinction.setLineSpacing(0f, 1.22f);
-        c.addView(distinction, margins(1, 10, 1, 0));
 
         Button probe = new Button(this);
-        probe.setText(probeSent ? "再次发送普通测试通知" : "发送本应用普通测试通知");
+        probe.setText(active ? "撤回普通测试通知" : "发送本应用普通测试通知");
         probe.setAllCaps(false);
         probe.setTextSize(15);
         probe.setTextColor(Color.WHITE);
@@ -632,25 +762,68 @@ public final class DiagnosticActivity extends Activity {
         probe.setBackground(TideVisuals.accentButton(this,
                 dark ? Color.rgb(38, 159, 233) : Color.rgb(20, 126, 221),
                 dark ? Color.rgb(76, 111, 235) : Color.rgb(24, 88, 190), 19f));
-        probe.setOnClickListener(v -> requestProbeNotification());
+        probe.setOnClickListener(v -> {
+            if (active) cancelProbeNotification();
+            else requestProbeNotification();
+        });
         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         pp.topMargin = dp(15);
         c.addView(probe, pp);
 
         String state;
-        if (probeDenied) state = "没有通知权限，无法发送。可稍后再次点击并允许通知。";
-        else if (probeSent) state = "已发送本应用普通通知（临时，2 分钟后自动撤回）。它不等同于系统流体云。";
-        else state = "只有点击后才会申请通知权限；本应用没有常驻通知或前台服务。";
-        TextView status = textView(state, 12, probeSent ? accent : sub, false);
+        if (probeDenied) state = "没有通知权限或系统服务不可用，未能发送。可再次点按并允许通知。";
+        else if (active) state = "普通状态通知活跃中，最多 2 分钟后自动撤回；可点上方按钮提前撤回。它不会显示为原生实时通知。";
+        else if (probeSent) state = "刚才的普通通知已撤回或已到期。它始终只是一条普通状态通知。";
+        else state = "只有点击后才会申请通知权限；这条对照通知不会请求提升，也没有常驻通知或前台服务。";
+        TextView status = textView(state, 12, active ? accent : sub, false);
         status.setLineSpacing(0f, 1.2f);
         c.addView(status, margins(2, 10, 2, 10));
         return c;
     }
 
+    private boolean notificationPermissionMissing() {
+        return Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestLiveProbe() {
+        if (notificationPermissionMissing()) {
+            pendingNotifyRequest = REQUEST_LIVE;
+            liveDenied = false;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFY);
+            return;
+        }
+        startLiveProbe();
+    }
+
+    private void startLiveProbe() {
+        pendingNotifyRequest = REQUEST_NONE;
+        try {
+            NativeLiveNotifications.postProbe(this);
+            liveDenied = false;
+            liveError = "";
+        } catch (Throwable error) {
+            liveError = "未能发送原生实时通知：" + shortError(error);
+        }
+        renderCurrent(true);
+    }
+
+    private void cancelLiveProbe() {
+        NativeLiveNotifications.cancelProbe(this);
+        liveError = "";
+        renderCurrent(true);
+    }
+
+    private void openLivePromotionSettings() {
+        if (!NativeLiveNotifications.openPromotionSettings(this)) {
+            liveError = "系统没有可用的实时活动设置入口；请在应用通知设置中手动允许。";
+            renderCurrent(true);
+        }
+    }
+
     private void requestProbeNotification() {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            pendingProbe = true;
+        if (notificationPermissionMissing()) {
+            pendingNotifyRequest = REQUEST_PROBE;
             probeDenied = false;
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFY);
             return;
@@ -659,23 +832,24 @@ public final class DiagnosticActivity extends Activity {
     }
 
     private void postProbeNotification() {
+        pendingNotifyRequest = REQUEST_NONE;
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm == null) throw new IllegalStateException("notification service unavailable");
             NotificationChannel channel = new NotificationChannel(PROBE_CHANNEL, "汐渡 · 本地通知实验",
                     NotificationManager.IMPORTANCE_DEFAULT);
-            channel.setDescription("仅用于用户主动发送的普通通知探测，不是系统流体云。");
+            channel.setDescription("仅用于用户主动发送的普通通知对照，不是系统流体云。");
             nm.createNotificationChannel(channel);
             Intent open = new Intent(this, DiagnosticActivity.class);
             open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent tap = PendingIntent.getActivity(this, PROBE_ID, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            String message = "汐渡发出的普通通知：它出现在通知栏，不是系统流体云 / 实况通知。";
+            String message = "汐渡发出的普通状态通知：不请求系统提升，也不是实时通知。";
             int statIcon = getResources().getIdentifier("ic_stat_tidecross", "drawable", getPackageName());
             if (statIcon == 0) statIcon = android.R.drawable.ic_dialog_info;
             Notification n = new Notification.Builder(this, PROBE_CHANNEL)
                     .setSmallIcon(statIcon)
-                    .setContentTitle("汐渡 · 本机通知探测")
+                    .setContentTitle("汐渡 · 普通通知对照")
                     .setContentText(message)
                     .setStyle(new Notification.BigTextStyle().bigText(message))
                     .setContentIntent(tap)
@@ -688,16 +862,30 @@ public final class DiagnosticActivity extends Activity {
                     .setColor(accent)
                     .build();
             nm.notify(PROBE_ID, n);
-            pendingProbe = false;
             probeDenied = false;
             probeSent = true;
             renderCurrent(true);
         } catch (Throwable error) {
-            pendingProbe = false;
             probeSent = false;
             probeDenied = true;
             renderCurrent(true);
         }
+    }
+
+    private void cancelProbeNotification() {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) nm.cancel(PROBE_ID);
+        } catch (Throwable ignored) {
+        }
+        probeDenied = false;
+        renderCurrent(true);
+    }
+
+    private static String shortError(Throwable error) {
+        String message = error.getMessage();
+        String value = error.getClass().getSimpleName() + (TextUtils.isEmpty(message) ? "" : " · " + message);
+        return value.length() <= 140 ? value : value.substring(0, 140) + "…";
     }
 
     private LinearLayout notificationCard(boolean enabled, String kind, String description, long allowed, long forced,
@@ -862,7 +1050,7 @@ public final class DiagnosticActivity extends Activity {
         addSpace(20);
         LinearLayout about = card();
         about.addView(textView("关于汐渡 Tidecross", 16, text, true), margins(0, 9, 0, 0));
-        TextView body = textView("汐渡（原 OPLink-Bridge）是独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n界面采用自主绘制的汐光玻璃：硬件模糊与环境光由 Android 平台图形能力完成，不调用 OPPO 非公开的 SystemUI / UXDesign 类；流体云则需要 OPPO 泛在服务资格，见通知页说明。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
+        TextView body = textView("汐渡（原 OPLink-Bridge）是独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n界面采用自主绘制的汐光玻璃：硬件模糊与环境光由 Android 平台图形能力完成，不调用 OPPO 非公开的 SystemUI / UXDesign 类。流体云方面，OPPO 私有泛在服务 SDK 仍需商务准入；Android 16+ 的公共 Live Updates 是另一条路径，本版已加入用户主动触发的原生实时通知探测，见通知页说明。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
         body.setLineSpacing(0f, 1.25f);
         about.addView(body, margins(0, 10, 0, 0));
         about.setPadding(dp(18), dp(9), dp(18), dp(17));
@@ -1188,12 +1376,15 @@ public final class DiagnosticActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != REQUEST_NOTIFY || !pendingProbe) return;
+        if (requestCode != REQUEST_NOTIFY || pendingNotifyRequest == REQUEST_NONE) return;
+        int target = pendingNotifyRequest;
+        pendingNotifyRequest = REQUEST_NONE;
         if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            postProbeNotification();
+            if (target == REQUEST_LIVE) startLiveProbe();
+            else postProbeNotification();
         } else {
-            pendingProbe = false;
-            probeDenied = true;
+            if (target == REQUEST_LIVE) liveDenied = true;
+            else probeDenied = true;
             renderCurrent(true);
         }
     }
