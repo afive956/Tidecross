@@ -3,8 +3,11 @@
 param(
     [string]$JdkHome = $env:JAVA_HOME,
     [string]$AndroidSdk = $env:ANDROID_HOME,
-    [string]$BuildToolsVersion = '34.0.0',
-    [string]$ApiMavenBase = 'https://repo1.maven.org/maven2'
+    [string]$BuildToolsVersion = '37.0.0',
+    [string]$ApiMavenBase = 'https://repo1.maven.org/maven2',
+    # Optional output root. When set (or TIDECROSS_OUT_DIR is set), intermediate files go to
+    # <out>/build and the signed APK + .sha256 go to <out>/dist instead of app/build and app/dist.
+    [string]$OutDir = $env:TIDECROSS_OUT_DIR
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,7 +32,7 @@ $env:JAVA_HOME = $JdkHome
 $javac = Join-Path $JdkHome 'bin\javac.exe'
 $keytool = Join-Path $JdkHome 'bin\keytool.exe'
 $buildTools = Join-Path $AndroidSdk ('build-tools\' + $BuildToolsVersion)
-$androidJar = Join-Path $AndroidSdk 'platforms\android-34\android.jar'
+$androidJar = Join-Path $AndroidSdk 'platforms\android-37.0\android.jar'
 $python = (Get-Command python -ErrorAction Stop).Source
 
 $apiVersion = '101.0.1'
@@ -55,22 +58,29 @@ foreach ($required in @($javac, $keytool, $androidJar, $apiJar, (Join-Path $buil
     if (-not (Test-Path -LiteralPath $required)) { throw "Missing build tool: $required" }
 }
 
-$build = Join-Path $project 'build'
+if ($OutDir) {
+    $outRoot = [IO.Path]::GetFullPath($OutDir)
+    if (-not (Test-Path -LiteralPath $outRoot)) { New-Item -ItemType Directory -Force -Path $outRoot | Out-Null }
+    $resolvedRoot = (Resolve-Path -LiteralPath $outRoot).Path
+} else {
+    $resolvedRoot = (Resolve-Path -LiteralPath $project).Path
+}
+$build = Join-Path $resolvedRoot 'build'
 if (Test-Path -LiteralPath $build) {
     $resolvedBuild = (Resolve-Path -LiteralPath $build).Path
-    if (-not $resolvedBuild.StartsWith($project + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw "Refusing to clean unexpected path: $resolvedBuild" }
+    if (-not $resolvedBuild.StartsWith($resolvedRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw "Refusing to clean unexpected path: $resolvedBuild" }
     Remove-Item -LiteralPath $resolvedBuild -Recurse -Force
 }
 $classesDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'classes')
 $dexDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'dex')
-$dist = New-Item -ItemType Directory -Force -Path (Join-Path $project 'dist')
+$dist = New-Item -ItemType Directory -Force -Path (Join-Path $resolvedRoot 'dist')
 
-$versionName = '1.2.2'
-$versionCode = 32
+$versionName = '1.2.6'
+$versionCode = 36
 $artifact = "Tidecross-v$versionName.apk"
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw 'No Java sources found.' }
-Write-Host "Compiling $($sources.Count) Java source files against Android API 34 and compile-only libxposed API 101..."
+Write-Host "Compiling $($sources.Count) Java source files against Android API 37 and compile-only libxposed API 101..."
 & $javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath "$androidJar;$apiJar" -d $classesDir.FullName @sources
 if ($LASTEXITCODE -ne 0) { throw "javac failed: $LASTEXITCODE" }
 
@@ -79,11 +89,13 @@ $resZip = Join-Path $build 'compiled_res.zip'
 $resDir = Join-Path $project 'res'
 & (Join-Path $buildTools 'aapt2.exe') compile --dir $resDir -o $resZip
 if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
-& (Join-Path $buildTools 'aapt2.exe') link -o $resApk -R $resZip --manifest (Join-Path $project 'AndroidManifest.xml') -I $androidJar --min-sdk-version 34 --target-sdk-version 34 --version-code $versionCode --version-name $versionName
+& (Join-Path $buildTools 'aapt2.exe') link -o $resApk -R $resZip --manifest (Join-Path $project 'AndroidManifest.xml') -I $androidJar --min-sdk-version 34 --target-sdk-version 37 --version-code $versionCode --version-name $versionName
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
 
-$classFiles = @(Get-ChildItem -LiteralPath $classesDir.FullName -Recurse -Filter '*.class' | ForEach-Object { $_.FullName })
-& (Join-Path $buildTools 'd8.bat') --debug --min-api 34 --lib $androidJar --classpath $apiJar --output $dexDir.FullName @classFiles
+$classesJar = Join-Path $build 'classes.jar'
+& (Join-Path $JdkHome 'bin\jar.exe') cf $classesJar -C $classesDir.FullName .
+if ($LASTEXITCODE -ne 0) { throw "jar failed: $LASTEXITCODE" }
+& (Join-Path $buildTools 'd8.bat') --debug --min-api 34 --lib $androidJar --classpath $apiJar --output $dexDir.FullName $classesJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed: $LASTEXITCODE" }
 $dex = Join-Path $dexDir.FullName 'classes.dex'
 if (-not (Test-Path -LiteralPath $dex)) { throw 'DEX was not generated.' }

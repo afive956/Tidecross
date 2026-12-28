@@ -1,5 +1,6 @@
 package org.oppobridge.diagnostic;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -24,14 +25,27 @@ final class TideUpdateChecker {
         final String name;
         final String htmlUrl;
         final String message;
+        final String assetUrl;
+        final String assetName;
+        final long assetSize;
+        final String body;
 
         Result(boolean ok, boolean available, String tag, String name, String htmlUrl, String message) {
+            this(ok, available, tag, name, htmlUrl, message, "", "", 0L, "");
+        }
+
+        Result(boolean ok, boolean available, String tag, String name, String htmlUrl, String message,
+               String assetUrl, String assetName, long assetSize, String body) {
             this.ok = ok;
             this.available = available;
             this.tag = tag;
             this.name = name;
             this.htmlUrl = htmlUrl;
             this.message = message;
+            this.assetUrl = assetUrl == null ? "" : assetUrl;
+            this.assetName = assetName == null ? "" : assetName;
+            this.assetSize = assetSize;
+            this.body = body == null ? "" : body;
         }
     }
 
@@ -50,20 +64,41 @@ final class TideUpdateChecker {
                 if (!url.startsWith(RELEASE_PREFIX)) {
                     url = tag.isEmpty() ? RELEASES_PAGE : RELEASE_PREFIX + "tag/" + tag;
                 }
+                String assetUrl = "", assetName = "";
+                long assetSize = 0L;
+                JSONArray assets = release.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String n = a.optString("name", "");
+                        String u = a.optString("browser_download_url", "");
+                        if (n.toLowerCase(java.util.Locale.ROOT).endsWith(".apk") && TideUpdateMirror.isHttps(u)) {
+                            assetName = n;
+                            assetUrl = u;
+                            assetSize = a.optLong("size", 0L);
+                            break;
+                        }
+                    }
+                }
+                String bodyText = release.optString("body", "");
+                if (bodyText.length() > 1500) bodyText = bodyText.substring(0, 1500) + "…";
                 int comparison = compareVersions(tag, currentVersion);
                 if (parseVersion(tag).length == 0) {
                     result = new Result(false, false, tag, name, url,
-                            "GitHub 返回了无法识别的版本号，请打开 Release 页面确认。");
+                            TideLang.pick("GitHub 返回了无法识别的版本号，请打开 Release 页面确认。", "GitHub returned an unrecognized version; check the Release page."),
+                            assetUrl, assetName, assetSize, bodyText);
                 } else {
-                    result = new Result(true, comparison > 0, tag, name, url, "");
+                    result = new Result(true, comparison > 0, tag, name, url, "",
+                            assetUrl, assetName, assetSize, bodyText);
                 }
             } catch (Throwable error) {
                 String raw = error.getMessage() == null ? "" : error.getMessage();
                 String message;
                 if (raw.contains("403")) {
-                    message = "GitHub 暂时限制了当前网络的未登录请求，请稍后再试或打开发布页查看。";
+                    message = TideLang.pick("GitHub 暂时限制了当前网络的未登录请求，请稍后再试或打开发布页查看。", "GitHub is rate-limiting anonymous requests from this network; try later or open the Release page.");
                 } else {
-                    message = "检查失败，网络不可用或暂时无法连接 GitHub。请稍后再试或打开发布页查看。";
+                    message = TideLang.pick("检查失败，网络不可用或暂时无法连接 GitHub。请稍后再试或打开发布页查看。", "Check failed: network unavailable or GitHub unreachable. Try later or open the Release page.");
                 }
                 result = new Result(false, false, "", "", RELEASES_PAGE, message);
             }

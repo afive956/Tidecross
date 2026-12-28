@@ -33,7 +33,7 @@ public final class BridgeProvider extends ContentProvider {
     private static final String LINKER_PACKAGE = "com.oplus.linker";
     private static final String INCALLUI_PACKAGE = "com.android.incallui";
     static final Object LOCK = new Object();
-    private static final int MAX_EVENTS = 120;
+    private static final int MAX_EVENTS = TideHistoryPolicy.MAX_ENTRIES;
 
     @Override
     public boolean onCreate() {
@@ -79,13 +79,38 @@ public final class BridgeProvider extends ContentProvider {
         }
     }
 
+    /** Record the latest heartbeat of a guard process (package, pid, timestamp only). */
+    private static void putProcessAlive(SharedPreferences p, String pkg, String role, int pid) {
+        synchronized (LOCK) {
+            try {
+                JSONObject all = new JSONObject(p.getString("process_alive_json", "{}"));
+                JSONObject record = new JSONObject();
+                record.put("time", System.currentTimeMillis());
+                record.put("pid", pid);
+                record.put("role", role == null ? "" : role);
+                all.put(pkg, record);
+                p.edit().putString("process_alive_json", all.toString()).apply();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** Append bounded, content-free event metadata. Caller must hold LOCK. */
     private void appendEventLocked(SharedPreferences p, String category, String kind, String label,
                                    String detail, boolean forced) {
         try {
             JSONArray events = loadEvents(p);
+            long now = System.currentTimeMillis();
+            JSONArray live = new JSONArray();
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject existing = events.optJSONObject(i);
+                if (existing == null) continue;
+                if (TideHistoryPolicy.isExpired(existing.optLong("time", 0L), now)) continue;
+                live.put(existing);
+            }
+            events = live;
             JSONObject event = new JSONObject();
-            event.put("time", System.currentTimeMillis());
+            event.put("time", now);
             event.put("category", category);
             event.put("kind", kind);
             event.put("label", label == null ? "" : label);
@@ -131,11 +156,12 @@ public final class BridgeProvider extends ContentProvider {
                             prefs().getBoolean("auto_reconnect", true));
                     out.putBoolean("notification_unlock",
                             prefs().getBoolean("notification_unlock", false));
-                    out.putBoolean("outbound_unlock",
-                            prefs().getBoolean("outbound_unlock", false));
                     out.putBoolean("call_guard_enabled",
                             prefs().getBoolean("call_guard_enabled", false));
-                    putPolicyFields(prefs(), out);
+                    out.putBoolean("inbound_allowlist_only",
+                            prefs().getBoolean("inbound_allowlist_only", false));
+                    out.putStringArrayList("inbound_allow",
+                            new ArrayList<>(prefs().getStringSet("inbound_allow", new HashSet<>())));
                     return out;
                 }
                 case "report_state": {
@@ -159,6 +185,9 @@ public final class BridgeProvider extends ContentProvider {
                                 .putLong("updated_at", extras.getLong("updated_at", 0L))
                                 .putInt("attempts", extras.getInt("attempts", 0))
                                 .putLong("retry_dispatched", newRetry);
+                        // The OPPO Health :transport guard reports every 5 seconds; that report
+                        // doubles as its liveness heartbeat.
+                        putProcessAlive(p, TARGET_PACKAGE, "watch", extras.getInt("pid", 0));
                         // retry_dispatched lives in the OPPO Health hook process and restarts at zero
                         // whenever that process restarts. A per-process run id tells that apart from a
                         // simple missed increment so retries are neither dropped nor numbered twice.
@@ -208,6 +237,8 @@ public final class BridgeProvider extends ContentProvider {
                     requireTargetUid();
                     if (extras == null) return null;
                     String category = extras.getString("category", "");
+                    // Only the supplemental iPhone -> OPPO gate reports metadata now.
+                    if (!"in".equals(category)) return null;
                     String key = extras.getString("key", "");
                     String status = extras.getString("status", "blocked");
                     String detail = extras.getString("detail", "");
@@ -219,14 +250,10 @@ public final class BridgeProvider extends ContentProvider {
                     synchronized (LOCK) {
                         SharedPreferences p = prefs();
                         boolean forced = "forced".equals(status);
-                        String kind = ("in".equals(category) ? "inbound_" : "outbound_") + status;
-                        String title = ("in".equals(category) ? "iPhone 通知：" : "本机通知 → iPhone：") + key;
-                        String message;
-                        if ("in".equals(category)) {
-                            message = forced ? "已放行并显示" : ("native".equals(status) ? "按 OPPO 默认规则放行" : "被 OPPO 默认规则拦截");
-                        } else {
-                            message = forced ? "已放行，交给 OPPO 发送" : ("native".equals(status) ? "OPPO 已接收发送请求" : "被应用名单拦截");
-                        }
+                        String kind = "inbound_" + status;
+                        String title = "iPhone 通知：" + key;
+                        String message = forced ? "已放行并显示"
+                                : ("native".equals(status) ? "按 OPPO 默认规则放行" : "被 OPPO 默认规则拦截");
                         String fullDetail = detail.isEmpty() ? message : message + " · " + detail;
                         if (isRecentDuplicateLocked(p, category, kind, title, fullDetail, forced)) {
                             Bundle duplicateAck = new Bundle();
@@ -236,16 +263,40 @@ public final class BridgeProvider extends ContentProvider {
                         }
                         SharedPreferences.Editor editor = p.edit();
                         boolean allowed = !"blocked".equals(status);
-                        if ("in".equals(category)) {
-                            if (allowed) editor.putLong("total_inbound_allowed", p.getLong("total_inbound_allowed", 0L) + 1L);
-                            if (forced) editor.putLong("total_inbound_forced", p.getLong("total_inbound_forced", 0L) + 1L);
-                            appendEventLocked(p, "in", kind, title, fullDetail, forced);
-                        } else if ("out".equals(category)) {
-                            if (allowed) editor.putLong("total_outbound_allowed", p.getLong("total_outbound_allowed", 0L) + 1L);
-                            if (forced) editor.putLong("total_outbound_forced", p.getLong("total_outbound_forced", 0L) + 1L);
-                            appendEventLocked(p, "out", kind, title, fullDetail, forced);
-                        }
+                        if (allowed) editor.putLong("total_inbound_allowed", p.getLong("total_inbound_allowed", 0L) + 1L);
+                        if (forced) editor.putLong("total_inbound_forced", p.getLong("total_inbound_forced", 0L) + 1L);
+                        appendEventLocked(p, "in", kind, title, fullDetail, forced);
                         editor.apply();
+                    }
+                    Bundle ack = new Bundle();
+                    ack.putBoolean("ok", true);
+                    return ack;
+                }
+                case "report_hook_status": {
+                    requireTargetUid();
+                    if (extras == null) return null;
+                    String pkg = extras.getString("package", "");
+                    if (!HookVersionGate.PKG_HEALTH.equals(pkg)
+                            && !HookVersionGate.PKG_LINKER.equals(pkg)
+                            && !HookVersionGate.PKG_INCALLUI.equals(pkg)) {
+                        return null;
+                    }
+                    synchronized (LOCK) {
+                        SharedPreferences p = prefs();
+                        try {
+                            JSONObject all = new JSONObject(p.getString("hook_status_json", "{}"));
+                            JSONObject record = new JSONObject();
+                            record.put("installed_version", extras.getString("installed_version", ""));
+                            record.put("verified_version", extras.getString("verified_version", ""));
+                            record.put("base_version", extras.getString("base_version", ""));
+                            record.put("gate_status", extras.getString("gate_status", ""));
+                            record.put("installed", extras.getInt("installed", 0));
+                            record.put("missed", extras.getInt("missed", 0));
+                            record.put("time", extras.getLong("time", System.currentTimeMillis()));
+                            all.put(pkg, record);
+                            p.edit().putString("hook_status_json", all.toString()).apply();
+                        } catch (Throwable ignored) {
+                        }
                     }
                     Bundle ack = new Bundle();
                     ack.putBoolean("ok", true);
@@ -259,13 +310,48 @@ public final class BridgeProvider extends ContentProvider {
                                 .putString("events_json", "[]")
                                 .putLong("total_retries", 0L)
                                 .putLong("total_inbound_allowed", 0L)
-                                .putLong("total_outbound_allowed", 0L)
                                 .putLong("total_inbound_forced", 0L)
-                                .putLong("total_outbound_forced", 0L)
                                 .putLong("total_recoveries", 0L)
                                 .putLong("total_disconnects", 0L)
                                 .putLong("events_revision", p.getLong("events_revision", 0L) + 1L)
                                 .apply();
+                    }
+                    Bundle ack = new Bundle();
+                    ack.putBoolean("ok", true);
+                    return ack;
+                }
+                case "report_process_alive": {
+                    requireTargetUid();
+                    if (extras == null) return null;
+                    String pkg = extras.getString("package", "");
+                    if (!TARGET_PACKAGE.equals(pkg)
+                            && !LINKER_PACKAGE.equals(pkg)
+                            && !INCALLUI_PACKAGE.equals(pkg)) {
+                        return null;
+                    }
+                    putProcessAlive(prefs(), pkg, extras.getString("role", ""),
+                            extras.getInt("pid", 0));
+                    Bundle ack = new Bundle();
+                    ack.putBoolean("ok", true);
+                    return ack;
+                }
+                case "report_iphone_link": {
+                    requireTargetUid();
+                    if (extras == null) return null;
+                    String state = extras.getString("state", "");
+                    if (!TideGuardMonitor.STATE_CONNECTED.equals(state)
+                            && !TideGuardMonitor.STATE_DISCONNECTED.equals(state)) {
+                        return null;
+                    }
+                    synchronized (LOCK) {
+                        try {
+                            JSONObject record = new JSONObject();
+                            record.put("state", state);
+                            record.put("time", extras.getLong("time", 0L));
+                            record.put("source", extras.getString("source", ""));
+                            prefs().edit().putString("iphone_link_json", record.toString()).apply();
+                        } catch (Throwable ignored) {
+                        }
                     }
                     Bundle ack = new Bundle();
                     ack.putBoolean("ok", true);
@@ -287,17 +373,19 @@ public final class BridgeProvider extends ContentProvider {
                         out.putBoolean("watch_live_enabled", p.getBoolean(WatchLiveNotifier.PREF_ENABLED, false));
                         out.putBoolean("call_guard_enabled", p.getBoolean("call_guard_enabled", false));
                         out.putBoolean("notification_unlock", p.getBoolean("notification_unlock", false));
-                        out.putBoolean("outbound_unlock", p.getBoolean("outbound_unlock", false));
                         out.putLong("total_retries", p.getLong("total_retries", 0L));
                         out.putLong("total_inbound_allowed", p.getLong("total_inbound_allowed", 0L));
-                        out.putLong("total_outbound_allowed", p.getLong("total_outbound_allowed", 0L));
                         out.putLong("total_inbound_forced", p.getLong("total_inbound_forced", 0L));
-                        out.putLong("total_outbound_forced", p.getLong("total_outbound_forced", 0L));
                         out.putLong("total_recoveries", p.getLong("total_recoveries", 0L));
                         out.putLong("total_disconnects", p.getLong("total_disconnects", 0L));
                         out.putString("events_json", p.getString("events_json", "[]"));
                         out.putLong("events_revision", p.getLong("events_revision", 0L));
-                        putPolicyFields(p, out);
+                        out.putBoolean("inbound_allowlist_only", p.getBoolean("inbound_allowlist_only", false));
+                        out.putStringArrayList("inbound_allow",
+                                new ArrayList<>(p.getStringSet("inbound_allow", new HashSet<>())));
+                        out.putString("hook_status_json", p.getString("hook_status_json", "{}"));
+                        out.putString("process_alive_json", p.getString("process_alive_json", "{}"));
+                        out.putString("iphone_link_json", p.getString("iphone_link_json", ""));
                     }
                     return out;
                 }
@@ -339,57 +427,20 @@ public final class BridgeProvider extends ContentProvider {
                     requireOwnUid();
                     boolean enabled = extras != null && extras.getBoolean("enabled", false);
                     synchronized (LOCK) {
-                        SharedPreferences.Editor editor = prefs().edit().putBoolean("notification_unlock", enabled);
-                        // Default safety remains mutually exclusive. A separate, explicit experiment allows both.
-                        if (enabled && !prefs().getBoolean("allow_bidirectional", false)) {
-                            editor.putBoolean("outbound_unlock", false);
-                        }
-                        editor.apply();
+                        prefs().edit().putBoolean("notification_unlock", enabled).apply();
                     }
                     Bundle out = new Bundle();
                     out.putBoolean("notification_unlock", enabled);
                     return out;
                 }
-                case "set_outbound_unlock": {
+                case "set_inbound_allowlist_only": {
                     requireOwnUid();
                     boolean enabled = extras != null && extras.getBoolean("enabled", false);
                     synchronized (LOCK) {
-                        SharedPreferences.Editor editor = prefs().edit().putBoolean("outbound_unlock", enabled);
-                        if (enabled && !prefs().getBoolean("allow_bidirectional", false)) {
-                            editor.putBoolean("notification_unlock", false);
-                        }
-                        editor.apply();
+                        prefs().edit().putBoolean("inbound_allowlist_only", enabled).apply();
                     }
                     Bundle out = new Bundle();
-                    out.putBoolean("outbound_unlock", enabled);
-                    return out;
-                }
-                case "set_allow_bidirectional": {
-                    requireOwnUid();
-                    boolean enabled = extras != null && extras.getBoolean("enabled", false);
-                    synchronized (LOCK) {
-                        SharedPreferences p = prefs();
-                        SharedPreferences.Editor editor = p.edit().putBoolean("allow_bidirectional", enabled);
-                        // Turning the advanced permission back off must never leave both directions active.
-                        if (!enabled && p.getBoolean("notification_unlock", false) && p.getBoolean("outbound_unlock", false)) {
-                            editor.putBoolean("outbound_unlock", false);
-                        }
-                        editor.apply();
-                    }
-                    Bundle out = new Bundle();
-                    out.putBoolean("allow_bidirectional", enabled);
-                    return out;
-                }
-                case "set_inbound_allowlist_only":
-                case "set_outbound_allowlist_only": {
-                    requireOwnUid();
-                    boolean inbound = "set_inbound_allowlist_only".equals(method);
-                    boolean enabled = extras != null && extras.getBoolean("enabled", false);
-                    synchronized (LOCK) {
-                        prefs().edit().putBoolean(inbound ? "inbound_allowlist_only" : "outbound_allowlist_only", enabled).apply();
-                    }
-                    Bundle out = new Bundle();
-                    out.putBoolean(inbound ? "inbound_allowlist_only" : "outbound_allowlist_only", enabled);
+                    out.putBoolean("inbound_allowlist_only", enabled);
                     return out;
                 }
                 case "set_allow_app": {
@@ -398,7 +449,7 @@ public final class BridgeProvider extends ContentProvider {
                     String direction = extras.getString("direction", "");
                     String key = extras.getString("key", "");
                     boolean allowed = extras.getBoolean("allowed", false);
-                    if (!("in".equals(direction) || "out".equals(direction)) || key == null || key.isEmpty() || key.length() > 200) {
+                    if (!"in".equals(direction) || key == null || key.isEmpty() || key.length() > 200) {
                         Bundle bad = new Bundle();
                         bad.putBoolean("ok", false);
                         bad.putString("error", "invalid app rule");
@@ -415,7 +466,7 @@ public final class BridgeProvider extends ContentProvider {
                         bad.putString("error", "invalid app key");
                         return bad;
                     }
-                    String prefKey = "in".equals(direction) ? "inbound_allow" : "outbound_allow";
+                    String prefKey = "inbound_allow";
                     synchronized (LOCK) {
                         SharedPreferences p = prefs();
                         Set<String> next = new HashSet<>(p.getStringSet(prefKey, new HashSet<>()));
@@ -446,15 +497,6 @@ public final class BridgeProvider extends ContentProvider {
             out.putString("error", error.getClass().getSimpleName() + ": " + error.getMessage());
             return out;
         }
-    }
-
-    /** Return policy config and the app allowlists to trusted target-UID hooks. */
-    private void putPolicyFields(SharedPreferences p, Bundle out) {
-        out.putBoolean("allow_bidirectional", p.getBoolean("allow_bidirectional", false));
-        out.putBoolean("inbound_allowlist_only", p.getBoolean("inbound_allowlist_only", false));
-        out.putBoolean("outbound_allowlist_only", p.getBoolean("outbound_allowlist_only", false));
-        out.putStringArrayList("inbound_allow", new ArrayList<>(p.getStringSet("inbound_allow", new HashSet<>())));
-        out.putStringArrayList("outbound_allow", new ArrayList<>(p.getStringSet("outbound_allow", new HashSet<>())));
     }
 
     private static String friendlyWatchReason(String reason) {

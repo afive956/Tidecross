@@ -7,44 +7,36 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
 
-import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
-import java.lang.reflect.Method;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Experimental cross-device notification gates for the real OPPO Linker ("OPPO 互联") app.
- * Independent new implementation for com.oplus.linker 17.25.6; each direction is off by default.
+ * Supplemental inbound iPhone notification gate for OPPO Linker 17.25.6, plus an optional custom
+ * large-icon pack.
  *
- * Observed in the device APK:
- *   - IPhoneConnectionManager receives ANCS notification data from the iPhone;
- *   - IPhoneNotificationManager.getIosAppNotifyEnable(Context, iOS bundle id) rejects apps
- *     not enabled in OPPO's per-app list;
- *   - when allowed, IPhoneNotificationManager.showAncsNotification posts the local notification.
- * The reverse OPPO -> iPhone direction has a separate opt-in switch and hooks the two LOCAL
- * pre-upload checks only. It does not generate notifications or bypass any remote-side policy.
- * Incoming and outgoing experiments are not intended to be enabled together yet (echo risk).
- * This code never parses/logs notification content.
+ * OPPO Linker's own OPPO -> iPhone relay and its complete per-app switches stay untouched: this
+ * class no longer hooks the outbound master switch, outbound app list or outbound send path.
+ * For iPhone -> OPPO, OPPO's native UI only exposes common apps plus one "other apps" switch, so
+ * this opt-in gate keeps offering an explicit per-app supplement:
+ *   - SettingsUtils.getNotificationEnable(Context) is forced only while the user enabled it;
+ *   - IPhoneNotificationManager.getIosAppNotifyEnable(Context, iOS bundle id) keeps OPPO's native
+ *     answer, or forces it true for selected apps (or all apps when no selective list is on).
+ * This code never parses or logs notification content.
  */
 final class LinkerNotificationHooks {
     private static final String TAG = "OPPOWatchBridge";
     private static final String MANAGER = "com.oplus.linker.feature.ios.client.notification.IPhoneNotificationManager";
     private static final String SETTINGS = "com.oplus.linker.feature.ios.client.utils.SettingsUtils";
-    private static final String REMOTE_HELPER = "com.oplus.linker.feature.ios.client.utils.IphoneRemotePhase2Helper";
-    private static final String REMOTE_REPOSITORY = "com.oplus.linker.feature.ios.client.repository.NotificationFromRemoteRepository";
-    private static final String LISTENER = "com.oplus.linker.feature.ios.client.connection.notification.IosNotificationListenerService";
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final ThreadLocal<String> INBOUND_DECISION = new ThreadLocal<>();
     private static final ThreadLocal<String> INBOUND_APP_ID = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> INBOUND_MASTER_FORCED = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> INBOUND_EXPERIMENT = new ThreadLocal<>();
-    private static final ThreadLocal<String> OUTBOUND_DECISION = new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> OUTBOUND_MASTER_FORCED = new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> OUTBOUND_EXPERIMENT = new ThreadLocal<>();
     private static final Map<String, Bitmap> ICON_CACHE = new HashMap<>();
     private static volatile Method IOS_APP_NAME_METHOD;
     private static volatile Object IOS_APP_NAME_INSTANCE;
@@ -56,24 +48,29 @@ final class LinkerNotificationHooks {
         try {
             Class<?> owner = Class.forName(MANAGER, false, cl);
             prepareIosAppNameLookup(cl);
-            hookAppEnable(module, owner);
+            try {
+                hookAppEnable(module, owner);
+                WatchDiagnosticModule.hookOk();
+            } catch (Throwable error) {
+                WatchDiagnosticModule.hookMiss();
+                WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getIosAppNotifyEnable", error);
+            }
             hookShow(module, owner);
             hookNotificationIcon(module, owner);
             hookMasterEnable(module, cl);
-            hookOutboundMaster(module, cl);
-            hookOutboundAppEnable(module, cl);
-            hookOutboundPosted(module, cl);
-            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] notification hooks installed process=" + process
-                    + " inbound=4 outbound=3", null);
+            TideGuardBeacon.start("com.oplus.linker", "notify");
+            TideIphoneLinkProbe.start(cl);
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] inbound hooks installed process=" + process
+                    + " inbound=3 icon=1 outbound=removed", null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook installation failed safely", error);
         }
     }
 
     /**
      * OPPO Linker already owns the localized iPhone app-name list. Remember its lookup method so
-     * event metadata can carry the native name without copying OPPO's resource table. Missing or
-     * changed internals simply leave the name empty; the event and icon/allowlist logic still work.
+     * inbound metadata can carry the native name without copying OPPO's resource table.
      */
     private static void prepareIosAppNameLookup(ClassLoader cl) {
         try {
@@ -98,27 +95,19 @@ final class LinkerNotificationHooks {
         }
     }
 
-    private static String appNameForEvent(Context context, String category, String id) {
+    private static String inboundAppName(Context context, String id) {
         if (context == null || id == null || id.isEmpty()) return "";
         try {
-            if ("in".equals(category)) {
-                Method method = IOS_APP_NAME_METHOD;
-                if (method == null) return "";
-                Object value = method.invoke(IOS_APP_NAME_INSTANCE, context, id);
-                return value instanceof String ? (String) value : "";
-            }
-            if ("out".equals(category)) {
-                android.content.pm.ApplicationInfo info =
-                        context.getPackageManager().getApplicationInfo(id, 0);
-                CharSequence label = context.getPackageManager().getApplicationLabel(info);
-                return label == null ? "" : label.toString();
-            }
+            Method method = IOS_APP_NAME_METHOD;
+            if (method == null) return "";
+            Object value = method.invoke(IOS_APP_NAME_INSTANCE, context, id);
+            return value instanceof String ? (String) value : "";
         } catch (Throwable ignored) {
+            return "";
         }
-        return "";
     }
 
-    /** OPPO's master switch lives in Settings.System and is checked before showAncsNotification. */
+    /** OPPO's inbound master switch lives in Settings.System and is checked before showAncsNotification. */
     private static void hookMasterEnable(XposedModule module, ClassLoader cl) {
         try {
             Class<?> owner = Class.forName(SETTINGS, false, cl);
@@ -135,8 +124,10 @@ final class LinkerNotificationHooks {
                         "[linker] masterEnable original=" + originalEnabled + " force=" + force, null);
                 return force ? Boolean.TRUE : original;
             });
+            WatchDiagnosticModule.hookOk();
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getNotificationEnable", null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getNotificationEnable", error);
         }
     }
@@ -204,7 +195,7 @@ final class LinkerNotificationHooks {
                 if (decision != null && context != null && Boolean.TRUE.equals(INBOUND_EXPERIMENT.get())) {
                     if ("native".equals(decision) && Boolean.TRUE.equals(INBOUND_MASTER_FORCED.get())) decision = "forced";
                     String appId = INBOUND_APP_ID.get();
-                    reportEvent(context, "in", appId == null ? "unknown" : appId, decision);
+                    reportEvent(context, appId == null ? "unknown" : appId, decision);
                 }
                 INBOUND_DECISION.remove();
                 INBOUND_APP_ID.remove();
@@ -212,13 +203,13 @@ final class LinkerNotificationHooks {
                 INBOUND_EXPERIMENT.remove();
                 return result;
             });
+            WatchDiagnosticModule.hookOk();
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok showAncsNotification", null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss showAncsNotification", error);
         }
     }
-
-    // ---- reverse direction: local OPPO notification -> OPPO's iPhone relay agent ----
 
     /**
      * Optional custom notification icon pack. Only the large app icon returned by
@@ -236,8 +227,10 @@ final class LinkerNotificationHooks {
                 if (custom != null) return custom;
                 return chain.proceed();
             });
+            WatchDiagnosticModule.hookOk();
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getNotificationLargeIcon", null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getNotificationLargeIcon", error);
         }
     }
@@ -264,118 +257,6 @@ final class LinkerNotificationHooks {
         }
     }
 
-    private static void hookOutboundMaster(XposedModule module, ClassLoader cl) {
-        try {
-            Class<?> owner = Class.forName(REMOTE_HELPER, false, cl);
-            Method method = owner.getDeclaredMethod("getEffectiveNotificationEnable", Context.class);
-            method.setAccessible(true);
-            module.hook(method).intercept(chain -> {
-                Object original = chain.proceed();
-                boolean originalEnabled = Boolean.TRUE.equals(original);
-                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
-                boolean force = configEnabled(context, "outbound_unlock");
-                OUTBOUND_EXPERIMENT.set(force);
-                OUTBOUND_MASTER_FORCED.set(!originalEnabled && force);
-                WatchDiagnosticModule.guardLog(Log.INFO,
-                        "[linker] outboundMaster original=" + originalEnabled + " force=" + force, null);
-                return force ? Boolean.TRUE : original;
-            });
-            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getEffectiveNotificationEnable", null);
-        } catch (Throwable error) {
-            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getEffectiveNotificationEnable", error);
-        }
-    }
-
-    private static void hookOutboundAppEnable(XposedModule module, ClassLoader cl) {
-        try {
-            Class<?> owner = Class.forName(REMOTE_REPOSITORY, false, cl);
-            Method method = owner.getDeclaredMethod("isAppEnabled", Context.class, String.class);
-            method.setAccessible(true);
-            module.hook(method).intercept(chain -> {
-                Object original = chain.proceed();
-                boolean originalEnabled = Boolean.TRUE.equals(original);
-                String pkg = String.valueOf(chain.getArg(1));
-                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
-                boolean experiment = configEnabled(context, "outbound_unlock");
-                boolean only = configEnabled(context, "outbound_allowlist_only");
-                java.util.Set<String> directAllow = TideModulePrefs.readStringSet("outbound_allow");
-                java.util.ArrayList<String> allow;
-                if (directAllow != null) {
-                    allow = new java.util.ArrayList<>(directAllow);
-                } else {
-                    Bundle cfg = getConfig(context);
-                    allow = cfg == null ? null : cfg.getStringArrayList("outbound_allow");
-                }
-                boolean listed = allow != null && allow.contains(pkg);
-                // Never force OPPO Linker's own internal notifications back through its iPhone agent.
-                // Those include locally displayed ANCS notifications; forcing them would create a loop.
-                boolean selfPackage = "com.oplus.linker".equals(pkg) || "org.oppobridge.diagnostic".equals(pkg);
-                boolean force = experiment && !selfPackage && (!only || listed);
-                boolean masterForced = Boolean.TRUE.equals(OUTBOUND_MASTER_FORCED.get());
-                boolean result = originalEnabled || force;
-                if (masterForced && !force) result = false;
-                boolean bypassed = force && (!originalEnabled || masterForced);
-                String decision = !result ? "blocked" : (bypassed ? "forced" : "native");
-                OUTBOUND_EXPERIMENT.set(experiment);
-                OUTBOUND_DECISION.set(decision);
-                WatchDiagnosticModule.guardLog(Log.INFO,
-                        "[linker] outboundAppEnable pkg=" + pkg + " original=" + originalEnabled + " experiment=" + experiment
-                                + " only=" + only + " listed=" + listed + " self=" + selfPackage
-                                + " masterForced=" + masterForced + " result=" + result, null);
-                return result ? Boolean.TRUE : Boolean.FALSE;
-            });
-            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok isAppEnabled", null);
-        } catch (Throwable error) {
-            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss isAppEnabled", error);
-        }
-    }
-
-    /** Read-only observation that the native local-notification listener executed. No content is logged. */
-    private static void hookOutboundPosted(XposedModule module, ClassLoader cl) {
-        try {
-            Class<?> owner = Class.forName(LISTENER, false, cl);
-            Method target = null;
-            for (Method candidate : owner.getDeclaredMethods()) {
-                if ("onNotificationPosted".equals(candidate.getName()) && candidate.getParameterCount() == 2) {
-                    target = candidate;
-                    break;
-                }
-            }
-            if (target == null) throw new NoSuchMethodException("onNotificationPosted/2");
-            target.setAccessible(true);
-            module.hook(target).intercept(chain -> {
-                String pkg = "?";
-                try {
-                    pkg = String.valueOf(chain.getArg(0).getClass().getMethod("getPackageName").invoke(chain.getArg(0)));
-                } catch (Throwable ignored) {
-                }
-                long started = android.os.SystemClock.elapsedRealtime();
-                OUTBOUND_DECISION.remove();
-                OUTBOUND_MASTER_FORCED.remove();
-                OUTBOUND_EXPERIMENT.remove();
-                Object result = chain.proceed();
-                WatchDiagnosticModule.guardLog(Log.INFO,
-                        "[linker] outboundPosted pkg=" + pkg + " elapsedMs="
-                                + (android.os.SystemClock.elapsedRealtime() - started), null);
-                // The listener service itself is a Context. Use its application context to reach the provider.
-                Context context = chain.getThisObject() instanceof Context ? (Context) chain.getThisObject() : null;
-                String decision = OUTBOUND_DECISION.get();
-                if (decision == null) decision = "blocked";
-                boolean selfPackage = "com.oplus.linker".equals(pkg) || "org.oppobridge.diagnostic".equals(pkg);
-                if (context != null && !selfPackage && Boolean.TRUE.equals(OUTBOUND_EXPERIMENT.get())) {
-                    reportEvent(context, "out", pkg, decision);
-                }
-                OUTBOUND_DECISION.remove();
-                OUTBOUND_MASTER_FORCED.remove();
-                OUTBOUND_EXPERIMENT.remove();
-                return result;
-            });
-            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok onNotificationPosted", null);
-        } catch (Throwable error) {
-            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss onNotificationPosted", error);
-        }
-    }
-
     private static boolean configEnabled(Context context, String key) {
         Boolean direct = TideModulePrefs.readBoolean(key);
         if (direct != null) return direct;
@@ -392,13 +273,13 @@ final class LinkerNotificationHooks {
         }
     }
 
-    private static void reportEvent(Context context, String category, String key, String status) {
+    private static void reportEvent(Context context, String key, String status) {
         try {
             Bundle data = new Bundle();
-            data.putString("category", category);
+            data.putString("category", "in");
             data.putString("key", key);
             data.putString("status", status);
-            String appName = appNameForEvent(context, category, key);
+            String appName = inboundAppName(context, key);
             if (!appName.isEmpty()) data.putString("app_name", appName);
             context.getContentResolver().call(BRIDGE, "report_event", null, data);
         } catch (Throwable ignored) {

@@ -29,8 +29,8 @@ final class TideContentArchive {
     static final String KEY_REVISION = "revision";
     static final String TEST_EXTRA = "tidecross_test_content";
     static final String LINKER_PACKAGE = "com.oplus.linker";
-    static final int MAX_ENTRIES = 80;
-    static final long RETENTION_MS = 7L * 24L * 60L * 60L * 1000L;
+    static final int MAX_ENTRIES = TideHistoryPolicy.MAX_ENTRIES;
+    static final long RETENTION_MS = TideHistoryPolicy.RETENTION_MS;
     private static final String TEST_TITLE_PREFIX = "来自 iPhone · 测试";
     private static final Object LOCK = new Object();
 
@@ -95,7 +95,8 @@ final class TideContentArchive {
             long now = System.currentTimeMillis();
             for (int i = 0; i < stored.length(); i++) {
                 JSONObject item = stored.optJSONObject(i);
-                if (item != null && now - item.optLong("time", 0L) <= RETENTION_MS) live.put(item);
+                if (item != null && !TideHistoryPolicy.isExpired(item.optLong("time", 0L), now)
+                        && !"out".equals(item.optString("source", ""))) live.put(item);
             }
             return live;
         } catch (Throwable ignored) {
@@ -105,7 +106,7 @@ final class TideContentArchive {
 
     /**
      * Remove expired records even when no new notification arrives. Called by the UI poller and
-     * the listener service so the 7-day retention is enforced independently of new writes.
+     * the listener service so the 30-day retention is enforced independently of new writes.
      */
     static int pruneExpired(Context context) {
         if (context == null) return 0;
@@ -119,7 +120,8 @@ final class TideContentArchive {
                 int removed = 0;
                 for (int i = 0; i < stored.length(); i++) {
                     JSONObject item = stored.optJSONObject(i);
-                    if (item == null || now - item.optLong("time", 0L) > RETENTION_MS) {
+                    if (item == null || TideHistoryPolicy.isExpired(item.optLong("time", 0L), now)
+                            || "out".equals(item.optString("source", ""))) {
                         removed++;
                     } else {
                         live.put(item);
@@ -177,16 +179,6 @@ final class TideContentArchive {
         return store(context, title, text, ownTest ? "test" : "iphone");
     }
 
-    /**
-     * Store an outbound candidate only after the service has matched an allowed OPPO Linker
-     * outbound metadata event. The event is the confirmation; a local notification alone is not.
-     */
-    static boolean archiveOutbound(Context context, String title, String text) {
-        if (context == null || !isEnabled(context)) return false;
-        if (TextUtils.isEmpty(title) && TextUtils.isEmpty(text)) return false;
-        return store(context, title, text, "out");
-    }
-
     private static boolean store(Context context, String title, String text, String source) {
         String maskedTitle = TideTextMask.redact(title);
         String maskedText = TideTextMask.redact(text);
@@ -209,7 +201,10 @@ final class TideContentArchive {
                 JSONArray live = new JSONArray();
                 for (int i = 0; i < array.length(); i++) {
                     JSONObject old = array.optJSONObject(i);
-                    if (old != null && now - old.optLong("time", 0L) <= RETENTION_MS) live.put(old);
+                    if (old != null && !TideHistoryPolicy.isExpired(old.optLong("time", 0L), now)
+                            && !"out".equals(old.optString("source", ""))) {
+                        live.put(old);
+                    }
                 }
                 array = live;
                 JSONObject last = array.optJSONObject(array.length() - 1);

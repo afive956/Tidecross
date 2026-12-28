@@ -43,9 +43,9 @@ final class IconImportLiveNotifier {
                 ACTIVE.decrementAndGet();
                 return false;
             }
-            NotificationChannel channel = new NotificationChannel(CHANNEL, "汐渡 · 图标包导入",
+            NotificationChannel channel = new NotificationChannel(CHANNEL, TideLang.pick("汐渡 · 图标包导入", "Tidecross · Icon pack import"),
                     NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("导入通知图标包期间的临时实况通知，完成或取消后自动收起。");
+            channel.setDescription(TideLang.pick("导入通知图标包期间的临时实况通知，完成或取消后自动收起。", "Temporary Live Update while importing an icon pack; clears when done or cancelled."));
             channel.setShowBadge(false);
             nm.createNotificationChannel(channel);
 
@@ -61,9 +61,9 @@ final class IconImportLiveNotifier {
 
             Notification.Builder builder = new Notification.Builder(app, CHANNEL)
                     .setSmallIcon(statIcon)
-                    .setContentTitle("正在导入通知图标包")
-                    .setContentText("正在读取、裁切并保存到本机；完成后自动收起")
-                    .setSubText("汐渡 · 通知图标包")
+                    .setContentTitle(TideLang.pick("正在导入通知图标包", "Importing icon pack"))
+                    .setContentText(TideLang.pick("正在读取、裁切并保存到本机；完成后自动收起", "Reading, cropping and saving locally; clears when done"))
+                    .setSubText(TideLang.pick("汐渡 · 通知图标包", "Tidecross · Icon pack"))
                     .setOngoing(true)
                     .setAutoCancel(false)
                     .setOnlyAlertOnce(true)
@@ -74,7 +74,7 @@ final class IconImportLiveNotifier {
                     .setContentIntent(tap)
                     .setTimeoutAfter(TIMEOUT_MS);
             builder.addAction(new Notification.Action.Builder(
-                    Icon.createWithResource(app, statIcon), "取消", cancelIntent).build());
+                    Icon.createWithResource(app, statIcon), TideLang.pick("取消", "Cancel"), cancelIntent).build());
 
             Object progressStyle = Class.forName("android.app.Notification$ProgressStyle")
                     .getConstructor().newInstance();
@@ -82,7 +82,7 @@ final class IconImportLiveNotifier {
             invoke(progressStyle, "setStyledByProgress", boolean.class, false);
             invoke(progressStyle, "setProgressTrackerIcon", Icon.class, Icon.createWithResource(app, statIcon));
             builder.setStyle((Notification.Style) progressStyle);
-            invoke(builder, "setShortCriticalText", String.class, "导入中");
+            invoke(builder, "setShortCriticalText", String.class, TideLang.pick("导入中", "Importing"));
             invoke(builder, "setRequestPromotedOngoing", boolean.class, true);
             nm.notify(ID, builder.build());
             return true;

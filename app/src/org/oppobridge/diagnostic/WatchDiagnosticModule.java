@@ -1,7 +1,10 @@
 package org.oppobridge.diagnostic;
 
 import android.app.Application;
+import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
 import android.util.Log;
 
 import io.github.libxposed.api.XposedModule;
@@ -38,24 +41,93 @@ public final class WatchDiagnosticModule extends XposedModule {
         try {
             instance = this;
             if (!param.isFirstPackage()) return;
-            ClassLoader cl = param.getDefaultClassLoader();
-            String process = Application.getProcessName();
-            if (LINKER_PACKAGE.equals(param.getPackageName())) {
+            final ClassLoader cl = param.getDefaultClassLoader();
+            final String process = Application.getProcessName();
+            final String packageName = param.getPackageName();
+            if (LINKER_PACKAGE.equals(packageName)) {
                 emit("module loaded package=" + LINKER_PACKAGE + " process=" + process);
-                LinkerNotificationHooks.install(this, cl, process);
+                installWhenVersionKnown("linker", packageName, process, cl);
                 return;
             }
-            if (INCALLUI_PACKAGE.equals(param.getPackageName())) {
+            if (INCALLUI_PACKAGE.equals(packageName)) {
                 emit("module loaded package=" + INCALLUI_PACKAGE + " process=" + process);
-                CallGuardHooks.install(this, cl, process);
+                installWhenVersionKnown("incallui", packageName, process, cl);
                 return;
             }
-            if (!TARGET_PACKAGE.equals(param.getPackageName())) return;
+            if (!TARGET_PACKAGE.equals(packageName)) return;
             emit("module loaded package=" + TARGET_PACKAGE + " process=" + process);
             if (process == null || !process.endsWith(":transport")) {
                 emit("idle non-transport process=" + process);
                 return;
             }
+            installWhenVersionKnown("health", packageName, process, cl);
+        } catch (Throwable error) {
+            emitError("onPackageLoaded failed", error);
+        }
+    }
+
+    /**
+     * Read the host package version and only then decide whether to install hooks. The
+     * Application (needed for PackageManager) may not exist yet inside onPackageLoaded, so retry
+     * briefly on a daemon thread; if it never appears, report "missing_version" and skip.
+     */
+    private void installWhenVersionKnown(final String host, final String packageName,
+                                         final String process, final ClassLoader cl) {
+        String version = resolveVersion(packageName);
+        if (!version.isEmpty()) {
+            installForHost(host, packageName, version, process, cl);
+            return;
+        }
+        Thread worker = new Thread(() -> {
+            String late = "";
+            try {
+                for (int attempt = 0; attempt < 100; attempt++) {
+                    late = resolveVersion(packageName);
+                    if (!late.isEmpty()) break;
+                    Thread.sleep(100L);
+                }
+            } catch (Throwable ignored) {
+            }
+            installForHost(host, packageName, late, process, cl);
+        }, "Tide-HookGate-" + host);
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static String resolveVersion(String packageName) {
+        Context context = currentApplication();
+        if (context == null) return "";
+        try {
+            android.content.pm.PackageInfo info = context.getPackageManager()
+                    .getPackageInfo(packageName, 0);
+            return info == null || info.versionName == null ? "" : info.versionName;
+        } catch (Throwable error) {
+            return "";
+        }
+    }
+
+    private void installForHost(String host, String packageName, String versionName,
+                                String process, ClassLoader cl) {
+        try {
+            HookVersionGate.Decision gate = HookVersionGate.evaluate(packageName, versionName);
+            emitVersionGate(host, gate);
+            if (!gate.allowed) {
+                reportHookStatus(gate, 0, 0);
+                return;
+            }
+            installed = 0;
+            missed = 0;
+            if (LINKER_PACKAGE.equals(packageName)) {
+                LinkerNotificationHooks.install(this, cl, process);
+                reportHookStatus(gate, installed, missed);
+                return;
+            }
+            if (INCALLUI_PACKAGE.equals(packageName)) {
+                CallGuardHooks.install(this, cl, process);
+                reportHookStatus(gate, installed, missed);
+                return;
+            }
+            if (!TARGET_PACKAGE.equals(packageName)) return;
 
             // OPPO Wearable LinkService SDK callbacks used by OPPO Health's WatchController.
             hookAll(cl, "com.heytap.health.linkage.watch.m", "onPeerConnected", 1, Arg.GENERIC);
@@ -79,10 +151,87 @@ public final class WatchDiagnosticModule extends XposedModule {
             hookAll(cl, "com.heytap.health.oaf.OafReconnectReceiver", "onReceive", 2, Arg.INTENT);
 
             emit("hook summary installed=" + installed + " missed=" + missed + " process=" + process);
+            reportHookStatus(gate, installed, missed);
             WatchGuard.start(null);
         } catch (Throwable error) {
-            emitError("onPackageLoaded failed", error);
+            emitError("hook install failed safely for " + host, error);
         }
+    }
+
+    /** Count a verified hook group (used by the Linker / InCallUI hook installers). */
+    static void hookOk() {
+        WatchDiagnosticModule module = instance;
+        if (module != null) module.installed++;
+    }
+
+    /** Count a hook group that could not be installed or was not found. */
+    static void hookMiss() {
+        WatchDiagnosticModule module = instance;
+        if (module != null) module.missed++;
+    }
+
+    private void emitVersionGate(String host, HookVersionGate.Decision gate) {
+        if (gate.allowed) {
+            emit("hook-gate [" + host + "] verified package=" + gate.packageName
+                    + " installed=" + gate.installedVersion + " base=" + gate.baseVersion
+                    + " verified=" + gate.verifiedVersion);
+        } else {
+            emit("hook-skip [" + host + "] " + gate.status + " package=" + gate.packageName
+                    + " installed=" + gate.installedVersion + " base=" + gate.baseVersion
+                    + " verified=" + gate.verifiedVersion);
+        }
+    }
+
+    private static Context currentApplication() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object app = at.getMethod("currentApplication").invoke(null);
+            if (app instanceof Context) return (Context) app;
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Application context of the hooked vendor process, or null while it is still starting. */
+    static Context appContext() {
+        return currentApplication();
+    }
+
+    /**
+     * Report the per-package gate/hook outcome to the companion app. The Application may not
+     * exist yet inside onPackageLoaded, so retry briefly on a daemon thread.
+     */
+    private static void reportHookStatus(final HookVersionGate.Decision gate,
+                                         final int installedCount, final int missedCount) {
+        Thread reporter = new Thread(() -> {
+            try {
+                for (int attempt = 0; attempt < 50; attempt++) {
+                    Context context = currentApplication();
+                    if (context != null) {
+                        try {
+                            Bundle data = new Bundle();
+                            data.putString("package", gate.packageName);
+                            data.putString("installed_version", gate.installedVersion);
+                            data.putString("verified_version", gate.verifiedVersion);
+                            data.putString("base_version", gate.baseVersion);
+                            data.putString("gate_status", gate.status);
+                            data.putInt("installed", installedCount);
+                            data.putInt("missed", missedCount);
+                            data.putLong("time", System.currentTimeMillis());
+                            context.getContentResolver().call(
+                                    Uri.parse("content://" + WatchGuard.AUTHORITY),
+                                    "report_hook_status", null, data);
+                            return;
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    Thread.sleep(200L);
+                }
+            } catch (Throwable ignored) {
+            }
+        }, "Tide-HookStatus");
+        reporter.setDaemon(true);
+        reporter.start();
     }
 
     private enum Arg { GENERIC, CONNECTION, INTENT }

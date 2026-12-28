@@ -131,6 +131,7 @@ final class WatchGuard {
             data.putLong("state_changed_at", stateChangedAt);
             data.putLong("last_connected_at", lastConnectedAt);
             data.putLong("updated_at", System.currentTimeMillis());
+            data.putInt("pid", android.os.Process.myPid());
             data.putInt("attempts", attempts);
             data.putLong("retry_dispatched", retryDispatched);
             data.putString("retry_run_id", RUN_ID);

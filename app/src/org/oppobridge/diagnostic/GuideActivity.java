@@ -1,106 +1,128 @@
 package org.oppobridge.diagnostic;
 
 import android.app.Activity;
-import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.view.WindowInsets;
-import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Friendly usage and background survival guides, written without developer jargon. */
+/** Bilingual, compact usage / keep-alive guide using the same glass cards as the main UI. */
 public final class GuideActivity extends Activity {
     public static final String EXTRA_SECTION = "section";
     private boolean dark;
 
+    private static String L(String zh, String en) {
+        return TideLang.pick(zh, en);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        TideLang.init(this);
         dark = TideVisuals.resolveDark(this);
         String section = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_SECTION);
         boolean keepAlive = "keepalive".equals(section);
-        int bg = dark ? Color.rgb(10, 17, 28) : Color.rgb(243, 247, 252);
-        int surface = dark ? Color.rgb(23, 34, 51) : Color.WHITE;
         int text = dark ? Color.rgb(238, 244, 250) : Color.rgb(22, 34, 48);
         int sub = dark ? Color.rgb(150, 169, 190) : Color.rgb(92, 108, 126);
         int accent = dark ? Color.rgb(86, 172, 255) : Color.rgb(19, 122, 219);
         TideVisuals.styleSystemBars(this, dark);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(bg);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        final int padLeft = dp(20), padTop = dp(22), padRight = dp(20), padBottom = dp(24);
-        column.setPadding(padLeft, padTop, padRight, padBottom);
+        column.setPadding(dp(18), dp(16), dp(18), dp(112));
+        column.setBackgroundColor(dark ? Color.rgb(10, 17, 28) : Color.rgb(243, 247, 252));
+        scroll.addView(column, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
             Insets gestures = insets.getInsets(WindowInsets.Type.systemGestures());
-            column.setPadding(padLeft, bars.top + padTop, padRight,
-                    Math.max(bars.bottom, gestures.bottom) + padBottom);
+            column.setPadding(dp(18), bars.top + dp(16), dp(18),
+                    Math.max(bars.bottom, gestures.bottom) + dp(24));
             return insets;
         });
-        scroll.addView(column, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        column.addView(textView(keepAlive ? "保活教程" : "使用教程", 26, text, true));
-        column.addView(textView(keepAlive
-                        ? "让 OPPO 健康、OPPO 互联保持在后台，汐渡的守护和通知功能才不容易失效。"
-                        : "按下面顺序设置，几分钟就能开始使用。遇到问题时先看「保活教程」。",
-                13, sub, false), margins(0, 8, 0, 0));
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TideVisuals.BrandMarkView mark = new TideVisuals.BrandMarkView(this, dark);
+        header.addView(mark, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.addView(textView(keepAlive ? L("保活指南", "Background guide") : L("使用指南", "Usage guide"), 24, text, true));
+        titles.addView(textView(keepAlive
+                        ? L("让 OPPO 健康与 OPPO 互联保持在后台，守护和通知才不容易失效。",
+                        "Keep OPPO Health and OPPO Linker alive so the guard and notifications keep working.")
+                        : L("按下面几步完成设置，遇到问题先看保活指南。", "A few steps to get started; check the background guide if something stops working."),
+                12, sub, false), margins(0, 4, 0, 0));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = dp(12);
+        header.addView(titles, tlp);
+        column.addView(header);
+        column.addView(new android.widget.Space(this), new LinearLayout.LayoutParams(1, dp(12)));
 
         String[][] sections;
         if (keepAlive) {
             sections = new String[][]{
-                    {"汐渡自己不需要常驻后台", "汐渡的守护和通知判断运行在「OPPO 健康」和「OPPO 互联」里。汐渡界面可以关掉，但不要让系统清掉这两个应用。"},
-                    {"先检查连接", "保持 Apple Watch 与 OPPO 健康已连接，保持 iPhone 与 OPPO 互联已连接（OPPO 互联在部分系统里显示为「设备互联」）。不要强行停止这两个应用，也不要在最近任务里一键清理它们。"},
-                    {"允许后台运行", "打开 设置 → 应用 → 应用管理 → 分别找到「OPPO 健康」和「OPPO 互联」→ 耗电管理/省电管理 → 允许后台活动，或关闭省电限制。页面里如果有「自启动」「关联启动」，也请允许。\n\n也可以回到汐渡的「设置」页，点「OPPO 健康应用信息」「OPPO 互联应用信息」直接进入。不同 ColorOS 版本的菜单名字可能不同，可以在设置顶部搜索「自启动」「省电管理」「后台运行」。"},
-                    {"在最近任务里锁定", "打开多任务界面，把 OPPO 健康、OPPO 互联的卡片锁定（如果系统支持），避免一键清理或升级时被关掉。"},
-                    {"LSPosed 要保持启用", "在 LSPosed 中保持汐渡启用，作用域保留「OPPO 健康」「OPPO 互联」。如果要用自动挂断 iPhone 骚扰来电，再把「电话」（com.android.incallui）勾选上。刚启用或修改作用域时，按 LSPosed 提示让对应应用重新加载即可；不要用强行停止来刷新模块。"},
-                    {"什么时候需要重新检查", "手机重启、更新 OPPO 健康或互联、开启超级省电，或清理过后台之后，如果发现通知/手表守护不工作，先检查上面的后台权限和 LSPosed 作用域，再打开一次 OPPO 健康看看连接。"},
-                    {"尽量不要做", "不要把「强行停止」当作修复手段；不要清除 OPPO 健康或 OPPO 互联的数据。蓝牙、Apple Watch 与 iPhone 的连接状态由你正常管理，不需要为了保活反复重启手机。"}
+                    {L("说明", "How it works"), L("汐渡的 Hook 运行在「OPPO 健康」和「OPPO 互联」里；汐渡界面可以关掉，但不要强行停止这两个应用。",
+                            "Tidecross hooks run inside OPPO Health and OPPO Linker. The Tidecross UI can be closed, but do not force-stop those two apps.")},
+                    {L("允许后台运行", "Allow background activity"), L("设置 → 应用 → 应用管理 → OPPO 健康 / OPPO 互联 → 耗电管理/省电管理 → 允许后台活动，并允许自启动。不同 ColorOS 入口名称可能不同。",
+                            "Settings → Apps → App management → OPPO Health / OPPO Linker → Battery → Allow background activity, and allow auto-start. Menu names differ across ColorOS versions.")},
+                    {L("最近任务锁定", "Lock in Recents"), L("在多任务界面锁定这两张卡片（如果系统支持），避免一键清理时被关掉。",
+                            "Lock both cards in Recents (if supported) so one-tap cleaning does not close them.")},
+                    {L("LSPosed 保持启用", "Keep LSPosed scopes"), L("启用汐渡，作用域保留 OPPO 健康、OPPO 互联；来电保护还需勾选「电话」(com.android.incallui)。修改后按 LSPosed 提示让对应应用重新加载，不要用强行停止刷新模块。",
+                            "Enable Tidecross for OPPO Health and OPPO Linker; call guard also needs Phone (com.android.incallui). After changing scopes, let LSPosed reload the apps; do not force-stop them to refresh the module.")},
+                    {L("什么时候重新检查", "When to re-check"), L("重启、更新 OPPO 应用、超级省电或清理后台后若功能失效，先检查作用域和后台权限，再打开一次 OPPO 健康。",
+                            "After a reboot, OPPO app update, Super Power Saving or background cleaning, re-check the scopes and background permissions, then open OPPO Health once.")},
+                    {L("尽量不要做", "Avoid"), L("不要强行停止 OPPO 健康/互联，不要清除它们的数据；不需要为了保活反复重启手机。",
+                            "Do not force-stop OPPO Health/Linker or clear their data; no need to reboot for keep-alive.")}
             };
         } else {
             sections = new String[][]{
-                    {"汐渡能做什么", "汐渡把手表连接和 iPhone ↔ OPPO 通知放在一个地方管理；也可以复用 OPPO 电话的号码识别和骚扰拦截规则，自动挂断 iPhone 的骚扰来电。短信、在 OPPO 上接听 iPhone 来电、通话录音由 OPPO 自带功能完成，不需要汐渡。"},
-                    {"安装后先做三件事", "1）在 LSPosed 中启用汐渡。\n2）作用域勾选「OPPO 健康」和「OPPO 互联」（OPPO 互联在部分系统/LSPosed 列表中显示为「设备互联」）。要用自动挂断 iPhone 骚扰来电时，再勾选「电话」（com.android.incallui）。\n3）打开一次汐渡，按提示允许通知。\n\n修改作用域后，按 LSPosed 的提示让对应应用重新加载。"},
-                    {"让手表断线后自动重连", "进入「手表」页，打开「断线后自动重连」。平时保持 OPPO 健康、蓝牙和 Apple Watch 的连接，不要强行停止 OPPO 健康。"},
-                    {"接收 iPhone 通知", "在「通知」页打开「放行 iPhone 通知」。如果某个 App 的通知还是不显示，先检查 iPhone 上 O+ 互联的通知权限，再打开下面的「只放行我勾选的应用」并勾选需要放行的 App。"},
-                    {"把 OPPO 通知发到 iPhone", "在「通知」页打开「放行本机通知到 iPhone」。为了避免重复通知，打开这个开关会自动关闭上一个方向的开关。图片、进度、未接来电等通知不一定会转发，以 OPPO 和 iPhone 的规则为准。"},
-                    {"自动挂断 iPhone 骚扰来电（可选）", "在「设置」页找到「iPhone 来电保护」，打开「自动挂断 iPhone 骚扰来电」并确认。它直接使用 OPPO 电话已经显示的号码标记和系统骚扰拦截规则：iPhone 来电命中系统已开启的诈骗、骚扰、广告推销或房产中介类型时，会自动挂断。默认关闭；不需要另建号码库，也不会上传号码。\n\n需要 LSPosed 作用域包含「电话」（com.android.incallui），并在系统「电话 → 骚扰拦截」里开启号码识别和对应拦截类型。iPhone 来电没有 SIM 槽位时，按 SIM 1 的规则判断；普通 SIM 来电仍由 OPPO 自己处理。"},
-                    {"手表断开或恢复时显示实况", "在「通知」页找到「Apple Watch 连接实况（可选）」，打开开关。需要时先按卡片里的按钮打开系统的「流体云显示实时活动」权限。手表真的断开时显示「已断开」，自动重连期间显示「恢复中」，重新连上后自动消失，默认关闭。自动重连开启时，可以直接在提示上点「关闭自动重连」；关闭自动重连或重试用完后，断开期间仍会显示「已断开」。"},
-                    {"保存通知文字（可选）", "在「通知」页找到「通知内容历史（可选）」。先授予「通知使用权」，再打开保存开关并确认。默认关闭；最多保存 80 条、7 天，会先遮住手机号、证件/银行卡号和验证码数字，只保存在本机，可随时关闭或清空。\n\n发出的通知只有在「放行本机通知到 iPhone」开启并且实际允许发送时才会保存。"},
-                    {"自定义通知图标（可选）", "在「通知」页找到「通知图标包（可选）」。把图标图片命名为 iPhone 应用的 Bundle ID（例如 com.tencent.xin.png），打包成 ZIP 后点「导入图标包（ZIP）」。导入时会短暂显示可取消的实况提示（需系统允许实时活动）。没匹配到的应用继续用 OPPO 原生图标；只会替换通知里的大图标，状态栏小图标仍由 OPPO 提供。卡片里会列出最近出现过的应用名称与标识。"},
-                    {"应用名称与更新（联网）", "汐渡只在需要时联网：开启「设置 → 应用名称 → 联网补全应用名称」时，会把缺少名称的 iPhone 应用 Bundle ID 发给 Apple 公开查询接口；点按「检查更新」时访问 GitHub 官方 API。不会发送通知文字、手机号、账号或设备标识。检查到新版本只会打开 GitHub 发布页，不自动下载或静默安装。可在设置里关闭应用名称联网补全。"},
-                    {"看不到效果怎么办", "先打开汐渡「设置」页顶部的「运行检查」，看看手表守护上报、通知权限、连接实况显示权限和通知使用权是否正常。再确认 LSPosed 中汐渡已启用、作用域包含需要的应用（手表和通知是「OPPO 健康」「OPPO 互联」，来电保护另需「电话」com.android.incallui），并检查「保活教程」里的后台权限。到 GitHub 仓库反馈问题时，可以用「查看环境信息」复制版本与状态，不要贴通知正文或个人信息。"}
+                    {L("安装后先做三件事", "Install checklist"), L("1）在 LSPosed 中启用汐渡。\n2）作用域勾选「OPPO 健康」「OPPO 互联」；来电保护再勾「电话」(com.android.incallui)。\n3）打开一次汐渡并按提示允许通知。",
+                            "1) Enable Tidecross in LSPosed.\n2) Scope: OPPO Health and OPPO Linker; add Phone (com.android.incallui) for call guard.\n3) Open Tidecross once and allow notifications.")},
+                    {L("手表自动重连", "Watch auto-reconnect"), L("进入「手表」页打开「断线后自动重连」；不要强行停止 OPPO 健康。",
+                            "Open Watch and turn on Auto-reconnect; do not force-stop OPPO Health.")},
+                    {L("iPhone → OPPO 通知", "iPhone → OPPO alerts"), L("官方只提供常用应用 + 一个总开关，所以汐渡保留逐应用补充放行：通知页打开「放行 iPhone 通知」；不显示某应用时，先检查 iPhone 的通知权限，再开启「只放行我勾选的应用」并勾选它。",
+                            "OPPO only offers common apps plus one master switch, so Tidecross keeps a per-app supplement: enable Allow iPhone notifications. If one app still does not show, check its permission on iPhone, then turn on Only selected apps and check it.")},
+                    {L("OPPO → iPhone 通知", "OPPO → iPhone alerts"), L("完全使用 OPPO 互联官方的主开关与逐应用名单；汐渡不介入、不重复实现。",
+                            "Fully controlled by OPPO Linker's native master switch and per-app list; Tidecross does not hook or duplicate it.")},
+                    {L("iPhone 骚扰来电保护", "iPhone spam-call guard"), L("设置页打开后，命中 OPPO 电话已开启的骚扰拦截类型的 iPhone 来电会被自动挂断。需要「电话」作用域和系统号码识别；普通 SIM 来电仍由 OPPO 处理。",
+                            "When enabled, iPhone calls matching OPPO Phone's enabled harassment categories are rejected. Requires the Phone scope and system caller ID; ordinary SIM calls stay with OPPO.")},
+                    {L("通知内容历史（可选）", "Notification content history"), L("默认关闭。先授予通知使用权再开启；最多 300 条 / 30 天，敏感数字先遮挡，只保存在本机。展开后可按关键词和时间范围筛选，处理记录同样支持。",
+                            "Off by default. Grant notification access first; up to 300 entries / 30 days, sensitive digits are masked and stay local. Expand the list to filter by keyword and time range; processing history works the same way.")},
+                    {L("通知图标包（可选）", "Notification icon pack"), L("ZIP 内图片按 Bundle ID 命名（如 com.tencent.xin.png），只替换通知大图标；状态栏小图标仍由 OPPO 提供。",
+                            "Name images in the ZIP by Bundle ID (for example com.tencent.xin.png). Only the notification large icon is replaced; the status-bar icon stays native.")},
+                    {L("联网范围", "Network use"), L("只在你开启名称补全时发送缺少名称的 Bundle ID 到 Apple 公共接口，以及点按检查更新时访问 GitHub 官方 API；不发送通知文字、号码或账号。",
+                            "Only missing Bundle IDs are sent to Apple's public lookup when name completion is on, plus GitHub's official API when you tap Check for updates; no notification text, numbers or accounts.")},
+                    {L("看不到效果", "Nothing works"), L("先在设置页顶部看运行检查与 Hook 适配状态，再确认 LSPosed 作用域和后台权限；反馈时用「查看环境信息」复制版本与状态，不要贴通知正文或个人信息。",
+                            "Check Run check and Hook compatibility in Settings, then confirm LSPosed scopes and background permissions. For feedback, copy Environment info; never post notification text or personal data.")}
             };
         }
         for (String[] item : sections) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(dp(16), dp(14), dp(16), dp(14));
-            GradientDrawable shape = new GradientDrawable();
-            shape.setColor(surface);
-            shape.setCornerRadius(dp(20));
-            card.setBackground(shape);
-            card.addView(textView(item[0], 17, text, true));
-            TextView body = textView(item[1], 14, sub, false);
-            body.setLineSpacing(0f, 1.28f);
-            card.addView(body, margins(0, 7, 0, 0));
-            column.addView(card, margins(0, 14, 0, 0));
+            card.setPadding(dp(18), dp(14), dp(18), dp(15));
+            card.setBackground(TideVisuals.glass(this, dark, 25f, 0));
+            card.addView(textView(item[0], 16, text, true));
+            TextView body = textView(item[1], 13, sub, false);
+            body.setLineSpacing(0f, 1.26f);
+            card.addView(body, margins(0, 6, 0, 0));
+            column.addView(card, margins(0, 12, 0, 0));
         }
 
         Button back = new Button(this);
-        back.setText("返回汐渡");
+        back.setText(L("返回汐渡", "Back to Tidecross"));
         back.setTextSize(15);
         back.setTextColor(Color.WHITE);
         back.setAllCaps(false);
@@ -110,8 +132,8 @@ public final class GuideActivity extends Activity {
                 dark ? Color.rgb(74, 112, 236) : Color.rgb(22, 87, 190), 18f));
         back.setOnClickListener(v -> finish());
         LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
-        backLp.topMargin = dp(20);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        backLp.topMargin = dp(18);
         column.addView(back, backLp);
         setContentView(scroll);
         TideVisuals.flattenButtons(scroll);

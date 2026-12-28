@@ -41,6 +41,7 @@ final class CallGuardHooks {
 
     static void install(XposedModule module, ClassLoader cl, String process) {
         try {
+            TideGuardBeacon.start("com.android.incallui", "call");
             Class<?> handler = Class.forName(HANDLER_CLASS, false, cl);
             Class<?> callClass = Class.forName(CALL_CLASS, false, cl);
             Class<?> infoClass = Class.forName(INFO_CLASS, false, cl);
@@ -133,9 +134,11 @@ final class CallGuardHooks {
                     restore(info, slotField, oldSlot, restoreSlot, timeoutField, contactInfo, changedTimeout);
                 }
             });
+            WatchDiagnosticModule.hookOk();
             WatchDiagnosticModule.guardLog(Log.INFO,
                     "[callguard] hook-ok g3.c#i process=" + process, null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[callguard] hook-miss g3.c#i", error);
         }
 
@@ -169,9 +172,11 @@ final class CallGuardHooks {
                                 + " state=" + (call == null ? -1 : readInt(call, "getState", -1)), null);
                 return chain.proceed();
             });
+            WatchDiagnosticModule.hookOk();
             WatchDiagnosticModule.guardLog(Log.INFO,
                     "[callguard] entry probes ok process=" + process, null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[callguard] entry probes miss", error);
         }
 
@@ -200,9 +205,11 @@ final class CallGuardHooks {
                         "[callguard] ready-gate w entry=" + entryFlags(entry), null);
                 return chain.proceed();
             });
+            WatchDiagnosticModule.hookOk();
             WatchDiagnosticModule.guardLog(Log.INFO,
                     "[callguard] readiness probes ok process=" + process, null);
         } catch (Throwable error) {
+            WatchDiagnosticModule.hookMiss();
             WatchDiagnosticModule.guardLog(Log.WARN, "[callguard] readiness probes miss", error);
         }
     }

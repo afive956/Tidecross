@@ -116,9 +116,9 @@ final class WatchLiveNotifier {
                                       boolean autoReconnect, String reason, long session) throws Exception {
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm == null) throw new IllegalStateException("notifications unavailable");
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "汐渡 · Apple Watch 连接实况",
+        NotificationChannel channel = new NotificationChannel(CHANNEL, TideLang.pick("汐渡 · Apple Watch 连接实况", "Tidecross · Apple Watch Live Update"),
                 NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("仅在用户开启且 Apple Watch 真实断开或恢复连接时显示的原生实时通知。");
+        channel.setDescription(TideLang.pick("仅在用户开启且 Apple Watch 真实断开或恢复连接时显示的原生实时通知。", "Native Live Update shown only when enabled and the Apple Watch really disconnects or reconnects."));
         channel.setShowBadge(false);
         nm.createNotificationChannel(channel);
 
@@ -131,22 +131,22 @@ final class WatchLiveNotifier {
         String text;
         String shortText;
         if (connecting) {
-            title = "Apple Watch 正在恢复连接";
-            shortText = SHORT_TEXT;
+            title = TideLang.pick("Apple Watch 正在恢复连接", "Apple Watch reconnecting");
+            shortText = TideLang.pick("恢复中", "Recovering");
             text = attempts > 0
-                    ? "OPPO 原生重连进行中 · 已尝试 " + attempts + " / " + max + " 次"
-                    : "OPPO 原生连接进行中 · 正在等待结果";
+                    ? TideLang.pick("OPPO 原生重连进行中 · 已尝试 ", "OPPO native reconnect in progress · tried ") + attempts + " / " + max
+                    : TideLang.pick("OPPO 原生连接进行中 · 正在等待结果", "OPPO native connection in progress");
         } else {
-            title = "Apple Watch 已断开";
-            shortText = SHORT_TEXT_DISCONNECTED;
+            title = TideLang.pick("Apple Watch 已断开", "Apple Watch disconnected");
+            shortText = TideLang.pick("已断开", "Disconnected");
             if (pairingRejected) {
-                text = "OPPO 报告配对异常 · 本轮不再自动重试";
+                text = TideLang.pick("OPPO 报告配对异常 · 本轮不再自动重试", "OPPO reported a pairing error · no more retries this round");
             } else if (!autoReconnect) {
-                text = "自动重连已关闭 · 重新连上后自动收起";
+                text = TideLang.pick("自动重连已关闭 · 重新连上后自动收起", "Auto-reconnect is off · hides after reconnect");
             } else if (attempts >= max) {
-                text = "自动重试已用完 · 重新连上后自动收起";
+                text = TideLang.pick("自动重试已用完 · 重新连上后自动收起", "Auto-retries exhausted · hides after reconnect");
             } else {
-                text = "等待 OPPO 原生重连 · 已尝试 " + attempts + " / " + max + " 次";
+                text = TideLang.pick("等待 OPPO 原生重连 · 已尝试 ", "Waiting for OPPO native reconnect · tried ") + attempts + " / " + max;
             }
         }
 
@@ -169,7 +169,7 @@ final class WatchLiveNotifier {
                 .setSmallIcon(statIcon)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setSubText("汐渡 · Apple Watch 守护")
+                .setSubText(TideLang.pick("汐渡 · Apple Watch 守护", "Tidecross · Apple Watch guard"))
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
@@ -182,7 +182,7 @@ final class WatchLiveNotifier {
                 .setTimeoutAfter(TIMEOUT_MS);
         if (autoReconnect) {
             builder.addAction(new Notification.Action.Builder(
-                    Icon.createWithResource(context, statIcon), "关闭自动重连", stopAutoIntent).build());
+                    Icon.createWithResource(context, statIcon), TideLang.pick("关闭自动重连", "Turn off auto-reconnect"), stopAutoIntent).build());
         }
 
         Object progressStyle = Class.forName("android.app.Notification$ProgressStyle")
