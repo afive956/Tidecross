@@ -58,14 +58,14 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.11.0-alpha";
-    private static final int BUILD_NUMBER = 18;
+    private static final String VERSION_LABEL = "v0.12.0-alpha";
+    private static final int BUILD_NUMBER = 20;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
     private static final int PROBE_ID = 8801;
+    private static final int ARCHIVE_TEST_ID = 8804;
     private static final int REQUEST_NOTIFY = 801;
-    private static final int REQUEST_PHONE_STATE = 802;
     private static final int REQUEST_NONE = 0;
     private static final int REQUEST_PROBE = 1;
     private static final int REQUEST_LIVE = 2;
@@ -93,8 +93,8 @@ public final class DiagnosticActivity extends Activity {
     private String liveError = "";
     private boolean shownProbeActive, shownLiveActive, shownLivePromoted, shownCanPromote, shownPlatformCapable;
     private boolean shownWatchLive, shownRecoveryActive, shownRecoveryPromoted, shownRecoveryDismissed;
-    private OppoCallingCapabilities.Result callCapabilities;
-    private boolean callCapabilitiesChecked;
+    private long shownArchiveRevision = -1;
+    private boolean shownArchiveEnabled, shownArchiveAccess;
     private boolean platformBackdropBlur;
     private TideVisuals.Backdrop backdropView;
     private TideVisuals.GlassDrawable dockGlass;
@@ -119,6 +119,9 @@ public final class DiagnosticActivity extends Activity {
                 DiagnosticActivity activity = DiagnosticActivity.this;
                 NativeLiveNotifications.State liveState = NativeLiveNotifications.inspect(activity);
                 NativeLiveNotifications.State recoveryState = NativeLiveNotifications.inspect(activity, WatchLiveNotifier.ID);
+                long archiveRevision = TideContentArchive.revision(activity);
+                boolean archiveEnabled = TideContentArchive.isEnabled(activity);
+                boolean archiveAccess = TideContentArchive.hasListenerAccess(activity);
                 if (shownTab != currentTab || s.revision != shownRevision || !s.state.equals(shownState)
                         || s.autoReconnect != shownAuto || s.inbound != shownIn || s.outbound != shownOut
                         || s.allowBoth != shownAllowBoth || s.inboundOnly != shownInOnly || s.outboundOnly != shownOutOnly
@@ -129,7 +132,9 @@ public final class DiagnosticActivity extends Activity {
                         || recoveryState.promoted != shownRecoveryPromoted
                         || WatchLiveNotifier.isCurrentSessionDismissed(activity) != shownRecoveryDismissed
                         || NativeLiveNotifications.canPostPromoted(activity) != shownCanPromote
-                        || NativeLiveNotifications.isPlatformCapable() != shownPlatformCapable) {
+                        || NativeLiveNotifications.isPlatformCapable() != shownPlatformCapable
+                        || archiveRevision != shownArchiveRevision || archiveEnabled != shownArchiveEnabled
+                        || archiveAccess != shownArchiveAccess) {
                     renderCurrent(true);
                 } else {
                     applyHero(s);
@@ -376,6 +381,9 @@ public final class DiagnosticActivity extends Activity {
         shownRecoveryDismissed = WatchLiveNotifier.isCurrentSessionDismissed(this);
         shownCanPromote = NativeLiveNotifications.canPostPromoted(this);
         shownPlatformCapable = NativeLiveNotifications.isPlatformCapable();
+        shownArchiveRevision = TideContentArchive.revision(this);
+        shownArchiveEnabled = TideContentArchive.isEnabled(this);
+        shownArchiveAccess = TideContentArchive.hasListenerAccess(this);
 
         addHeader();
         switch (currentTab) {
@@ -619,9 +627,13 @@ public final class DiagnosticActivity extends Activity {
         else addEvents(history, events);
         content.addView(history);
 
-        TextView privacy = textView("隐私：历史仅保存时间、应用包名/Bundle ID 与“原生允许 / 实验绕过 / 被拦截”结果，不保存通知标题、正文或验证码。最多保留最近 120 条事件。", 12, sub, false);
+        TextView privacy = textView("隐私：元数据事件仅保存时间、应用包名/Bundle ID 与“原生允许 / 实验绕过 / 被拦截”结果，不保存通知标题、正文或验证码，最多 120 条。下方独立的通知内容归档默认关闭；开启后才会在本机保存遮蔽后的入站标题与正文，可随时清空。", 12, sub, false);
         privacy.setLineSpacing(0f, 1.2f);
         content.addView(privacy, margins(4, 14, 4, 0));
+
+        addSpace(20);
+        addLabel("通知内容历史 · 实验");
+        content.addView(contentArchiveCard());
 
         addSpace(20);
         addLabel("原生实时通知 · LIVE UPDATES");
@@ -632,6 +644,161 @@ public final class DiagnosticActivity extends Activity {
         addSpace(20);
         addLabel("普通通知对照");
         content.addView(ordinaryNotificationCard());
+    }
+
+    private LinearLayout contentArchiveCard() {
+        LinearLayout c = card();
+        boolean enabled = TideContentArchive.isEnabled(this);
+        boolean access = TideContentArchive.hasListenerAccess(this);
+        org.json.JSONArray entries = TideContentArchive.entries(this);
+        c.addView(switchRow("保存入站通知标题与正文",
+                "默认关闭。开启并授予通知使用权后，只保存 OPPO 互联展示的 iPhone 通知；当前仅入站方向，出站正文历史尚未实现。仅本机私有存储，不上传、不导出。",
+                enabled, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    if (checked && !TideContentArchive.hasListenerAccess(this)) {
+                        android.widget.Toast.makeText(this, "请先授予通知使用权，再回来开启",
+                                android.widget.Toast.LENGTH_LONG).show();
+                        TideContentArchive.openListenerAccessSettings(this);
+                        renderCurrent(true);
+                        return;
+                    }
+                    TideContentArchive.setEnabled(this, checked);
+                    if (!checked) {
+                        try {
+                            NotificationManager nm = getSystemService(NotificationManager.class);
+                            if (nm != null) nm.cancel(ARCHIVE_TEST_ID);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    renderCurrent(true);
+                }));
+        addDivider(c);
+        TextView status = textView("通知使用权：" + (access ? "已授权" : "未授权")
+                        + " · 已保存 " + entries.length() + " / " + TideContentArchive.MAX_ENTRIES + " 条\n"
+                        + "自动清除超过 7 天的记录；手机号、身份证/卡号样式及含验证码文案中的数字会先遮蔽。",
+                12, sub, false);
+        status.setLineSpacing(0f, 1.2f);
+        c.addView(status, margins(2, 10, 2, 0));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button accessButton = new Button(this);
+        accessButton.setText("通知使用权设置");
+        accessButton.setTextSize(13);
+        accessButton.setTextColor(text);
+        accessButton.setAllCaps(false);
+        accessButton.setBackground(rounded(surfaceAlt, 15));
+        accessButton.setOnClickListener(v -> TideContentArchive.openListenerAccessSettings(this));
+        Button testButton = new Button(this);
+        testButton.setText("发送本地测试");
+        testButton.setTextSize(13);
+        testButton.setTextColor(text);
+        testButton.setAllCaps(false);
+        testButton.setBackground(rounded(surfaceAlt, 15));
+        testButton.setEnabled(enabled && access);
+        testButton.setOnClickListener(v -> postArchiveTestNotification());
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        left.topMargin = dp(11);
+        left.rightMargin = dp(4);
+        actions.addView(accessButton, left);
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        right.topMargin = dp(11);
+        right.leftMargin = dp(4);
+        actions.addView(testButton, right);
+        c.addView(actions);
+
+        if (entries.length() == 0) {
+            TextView empty = textView("还没有内容记录。开关关闭时不会收集任何标题或正文；测试通知只在本机生成。", 12, sub, false);
+            empty.setLineSpacing(0f, 1.2f);
+            c.addView(empty, margins(2, 12, 2, 4));
+        } else {
+            addDivider(c);
+            int start = Math.max(0, entries.length() - 20);
+            for (int i = entries.length() - 1; i >= start; i--) {
+                JSONObject item = entries.optJSONObject(i);
+                if (item == null) continue;
+                TextView title = textView(item.optString("title", "(无标题)"), 14, text, true);
+                title.setMaxLines(2);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                c.addView(title, margins(2, 11, 2, 0));
+                String bodyText = item.optString("text", "");
+                if (!TextUtils.isEmpty(bodyText)) {
+                    TextView body = textView(bodyText, 12, sub, false);
+                    body.setMaxLines(3);
+                    body.setEllipsize(TextUtils.TruncateAt.END);
+                    body.setLineSpacing(0f, 1.18f);
+                    c.addView(body, margins(2, 4, 2, 0));
+                }
+                String meta = dateClock.format(new Date(item.optLong("time", 0L)))
+                        + (item.optBoolean("masked", false) ? " · 已遮蔽" : "")
+                        + ("test".equals(item.optString("source", "")) ? " · 本地测试" : "");
+                c.addView(textView(meta, 11, sub, false), margins(2, 4, 2, 0));
+            }
+            if (entries.length() > 20) {
+                c.addView(textView("仅显示最近 20 条；其余仍在本机归档中，可一键清空全部。", 11, sub, false), margins(2, 9, 2, 0));
+            }
+            Button clear = new Button(this);
+            clear.setText("清空通知内容历史");
+            clear.setTextSize(14);
+            clear.setTextColor(red);
+            clear.setAllCaps(false);
+            clear.setBackground(rounded(redSoft, 16));
+            clear.setOnClickListener(v -> confirmClearArchive());
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+            clp.topMargin = dp(10);
+            c.addView(clear, clp);
+        }
+        return c;
+    }
+
+    private void postArchiveTestNotification() {
+        if (!TideContentArchive.isEnabled(this) || !TideContentArchive.hasListenerAccess(this)) {
+            android.widget.Toast.makeText(this, "请先开启内容历史并授予通知使用权",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            String channelId = "tidecross_content_test";
+            NotificationChannel channel = new NotificationChannel(channelId, "通知内容归档测试",
+                    NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(channel);
+            Intent open = new Intent(this, DiagnosticActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent contentIntent = PendingIntent.getActivity(this, 0, open,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            int statIcon = getResources().getIdentifier("ic_stat_tidecross", "drawable", getPackageName());
+            if (statIcon == 0) statIcon = android.R.drawable.ic_dialog_info;
+            Notification.Builder builder = new Notification.Builder(this, channelId)
+                    .setSmallIcon(statIcon)
+                    .setContentTitle("来自 iPhone · 测试应用")
+                    .setContentText("您的验证码是 654321，本消息仅用于本地内容归档测试。")
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(10000L)
+                    .setContentIntent(contentIntent);
+            Notification notification = builder.build();
+            notification.extras.putBoolean(TideContentArchive.TEST_EXTRA, true);
+            nm.notify(ARCHIVE_TEST_ID, notification);
+        } catch (Throwable ignored) {
+            android.widget.Toast.makeText(this, "无法发送本地测试通知", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmClearArchive() {
+        new AlertDialog.Builder(this)
+                .setTitle("清空通知内容历史？")
+                .setMessage("只清除独立的入站内容归档，不改变元数据事件、开关、名单或系统通知。清空后无法恢复。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空", (dialog, which) -> {
+                    TideContentArchive.clear(this);
+                    try {
+                        NotificationManager nm = getSystemService(NotificationManager.class);
+                        if (nm != null) nm.cancel(ARCHIVE_TEST_ID);
+                    } catch (Throwable ignored) {
+                    }
+                    renderCurrent(true);
+                }).show();
     }
 
     /**
@@ -1114,8 +1281,6 @@ public final class DiagnosticActivity extends Activity {
     // ------------------------------------------------------------------ settings
 
     private void buildSettings(Snapshot s) {
-        buildCallingSection();
-
         addLabel("数据与历史");
         LinearLayout data = card();
         addInfoRow(data, "事件记录", s.events.length() + " / 120 条", text);
@@ -1186,14 +1351,10 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout gaps = card();
         gaps.addView(textView("不把路线图写成已支持", 16, text, true), margins(0, 9, 0, 0));
         TextView gapText = textView(
-                "• 完整通知内容历史：未实现；当前只保存元数据，不保存标题或正文。\n"
+                "• 完整通知内容历史：仅入站标题/正文可在通知页显式开启本地归档；出站正文历史仍未完成。\n"
                         + "• 自定义图标包：未实现；iPhone 通知图标仍由 OPPO 原生映射。\n"
                         + "• 原生白名单整表替换：未实现；仅有按应用的实验性强制放行名单。\n"
                         + "• 双向并行：仅验证受控普通通知与当前版本；富媒体、来电、回复、全应用与更多版本未覆盖。\n"
-                        + "• iPhone 短信双向流转、iPhone 来电在 OPPO 接听：OPPO 互联原生已支持，汐渡不重复实现。\n"
-                        + "• OPPO 手机来电流转到 iPhone：当前实际不可用；没有 iPhone 端服务配合，汐渡无法单独补上。\n"
-                        + "• 通话录音与主动用 iPhone 线路外呼：尚未实现；本版只做只读线路检查，不会自动录音。\n"
-                        + "• 折叠屏内屏互通：本机为非折叠设备，暂无法验证。\n"
                         + "• 更多机型/主题/外屏、锁屏与 AOD、长期稳定回归：未完成。\n\n"
                         + "完整清单、边界与推荐顺序见公开仓库 ROADMAP.md；这些未完成项不会被写成已支持，也不以 v1.0.0 名义发布。",
                 13, sub, false);
@@ -1201,7 +1362,7 @@ public final class DiagnosticActivity extends Activity {
         gaps.addView(gapText, margins(0, 10, 0, 12));
         content.addView(gaps);
 
-        TextView foot = textView("汐渡 Tidecross · 本地界面，无网络权限\n历史只保存元数据，不保存通知正文。", 12, sub, false);
+        TextView foot = textView("汐渡 Tidecross · 本地界面，无网络权限\n默认只保存元数据；通知内容归档默认关闭，开启后仅本机保存并遮蔽敏感字段，可清空。", 12, sub, false);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(0f, 1.25f);
         content.addView(foot, margins(0, 20, 0, 0));
@@ -1219,124 +1380,6 @@ public final class DiagnosticActivity extends Activity {
                     }
                     renderCurrent(true);
                 }).show();
-    }
-
-    // ------------------------------------------------------------------ OPPO/iPhone calling
-
-    /**
-     * Show what OPPO already does natively and probe, without dialing, whether a call-capable
-     * iPhone/HFP account is exposed. No subscriber data or call log is read or displayed.
-     */
-    private void buildCallingSection() {
-        addLabel("iPhone 通信与通话");
-        LinearLayout card = card();
-        card.addView(textView("OPPO 原生优先", 16, text, true), margins(0, 9, 0, 0));
-        String linker = OppoCallingCapabilities.linkerVersion(this);
-        TextView summary = textView(
-                (linker.isEmpty() ? "未检测到 OPPO 互联" : "OPPO 互联 " + linker) + "\n"
-                        + "短信双向流转和 iPhone 来电在 OPPO 接听由 OPPO 原生提供，汐渡不重复实现。\n\n"
-                        + "下面只检查是否存在可由第三方调用的 iPhone 外呼账户；不会拨号、改线路或录音。",
-                13, sub, false);
-        summary.setLineSpacing(0f, 1.22f);
-        card.addView(summary, margins(0, 8, 0, 0));
-
-        TextView result = textView(callCapabilitySummary(), 13, text, false);
-        result.setLineSpacing(0f, 1.2f);
-        result.setPadding(dp(13), dp(12), dp(13), dp(12));
-        result.setBackground(rounded(surfaceAlt, 14));
-        card.addView(result, margins(0, 13, 0, 0));
-
-        TextView protectedNote = textView(
-                "iPhone 连接与通信共享设置页受 ColorOS 签名权限保护，汐渡无法直接打开；请从系统设置进入 OPPO 互联。",
-                12, sub, false);
-        protectedNote.setLineSpacing(0f, 1.2f);
-        card.addView(protectedNote, margins(0, 10, 0, 0));
-
-        Button check = new Button(this);
-        check.setText(callCapabilitiesChecked ? "重新检查通话线路" : "只读检查通话线路");
-        check.setTextSize(14);
-        check.setTextColor(accent);
-        check.setAllCaps(false);
-        check.setBackground(rounded(accentSoft, 16));
-        check.setOnClickListener(v -> requestCallingCapabilityCheck());
-        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        checkLp.topMargin = dp(13);
-        card.addView(check, checkLp);
-
-        LinearLayout links = new LinearLayout(this);
-        links.setOrientation(LinearLayout.HORIZONTAL);
-        Button systemSettings = new Button(this);
-        systemSettings.setText("系统设置");
-        systemSettings.setTextSize(13);
-        systemSettings.setTextColor(text);
-        systemSettings.setAllCaps(false);
-        systemSettings.setBackground(rounded(surfaceAlt, 15));
-        systemSettings.setOnClickListener(v -> openSystemSettings());
-        Button dialer = new Button(this);
-        dialer.setText("打开 OPPO 电话");
-        dialer.setTextSize(13);
-        dialer.setTextColor(text);
-        dialer.setAllCaps(false);
-        dialer.setBackground(rounded(surfaceAlt, 15));
-        dialer.setOnClickListener(v -> openOppoDialerWithoutCall());
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        left.topMargin = dp(9);
-        left.rightMargin = dp(4);
-        links.addView(systemSettings, left);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        right.topMargin = dp(9);
-        right.leftMargin = dp(4);
-        links.addView(dialer, right);
-        card.addView(links);
-        content.addView(card);
-        addSpace(20);
-    }
-
-    private String callCapabilitySummary() {
-        if (!callCapabilitiesChecked || callCapabilities == null) {
-            return "尚未检查。只读检查需要一次性授予「电话状态」权限；不读取短信、联系人、电话号码或通话记录，不发起通话。";
-        }
-        OppoCallingCapabilities.Result r = callCapabilities;
-        if (!r.permissionGranted || "permission".equals(r.error)) {
-            return "未授予「电话状态」权限，尚未检查。汐渡没有改动任何线路或设置。";
-        }
-        if (!r.error.isEmpty() || !r.telecomAvailable) {
-            return "检查失败（" + (r.error.isEmpty() ? "telecom unavailable" : r.error)
-                    + "）。未改动任何线路或设置。";
-        }
-        String accountLine = "公共 API 列出的呼叫账户 " + r.callCapableAccounts + " 个";
-        String hfpLine = r.hfpOutgoing
-                ? "发现具备外呼能力的 iPhone HFP 账户。"
-                : "未发现具备外呼能力的 iPhone HFP 账户；不显示不可用的拨号按钮。";
-        return accountLine + "\n" + hfpLine
-                + "\nOPPO 原生接听 iPhone 来电不受此账户外呼能力限制。"
-                + "\n通话录音：本版不自动录音；请先在 OPPO 电话应用确认原生录音是否覆盖 iPhone 来电。";
-    }
-
-    private void requestCallingCapabilityCheck() {
-        if (!OppoCallingCapabilities.hasPhoneStatePermission(this)) {
-            requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE}, REQUEST_PHONE_STATE);
-            return;
-        }
-        callCapabilities = OppoCallingCapabilities.inspect(this);
-        callCapabilitiesChecked = true;
-        renderCurrent(true);
-    }
-
-    private void openSystemSettings() {
-        try {
-            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
-        } catch (Throwable ignored) {
-            android.widget.Toast.makeText(this, "无法打开系统设置", android.widget.Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private void openOppoDialerWithoutCall() {
-        try {
-            startActivity(new Intent(Intent.ACTION_DIAL));
-        } catch (Throwable ignored) {
-            android.widget.Toast.makeText(this, "无法打开 OPPO 电话", android.widget.Toast.LENGTH_SHORT).show();
-        }
     }
 
     // ------------------------------------------------------------------ hero + nav
@@ -1643,12 +1686,6 @@ public final class DiagnosticActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_PHONE_STATE) {
-            callCapabilities = OppoCallingCapabilities.inspect(this);
-            callCapabilitiesChecked = true;
-            renderCurrent(true);
-            return;
-        }
         if (requestCode != REQUEST_NOTIFY || pendingNotifyRequest == REQUEST_NONE) return;
         int target = pendingNotifyRequest;
         pendingNotifyRequest = REQUEST_NONE;

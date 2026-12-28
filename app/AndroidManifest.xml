@@ -4,8 +4,6 @@
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <!-- Optional, requested only from the read-only iPhone calling-capability check. -->
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
 
     <application
@@ -30,5 +28,14 @@
         <receiver
             android:name=".WatchLiveDismissReceiver"
             android:exported="false" />
+        <service
+            android:name=".TideContentListenerService"
+            android:label="汐渡通知内容归档"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
