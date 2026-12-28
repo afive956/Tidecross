@@ -31,6 +31,9 @@
         <activity
             android:name=".DonateActivity"
             android:exported="false" />
+        <activity
+            android:name=".GuideActivity"
+            android:exported="false" />
         <service
             android:name=".TideContentListenerService"
             android:label="汐渡通知内容归档"

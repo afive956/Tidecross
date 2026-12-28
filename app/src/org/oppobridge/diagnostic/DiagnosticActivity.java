@@ -59,8 +59,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.0.0";
-    private static final int BUILD_NUMBER = 26;
+    private static final String VERSION_LABEL = "v1.0.1";
+    private static final int BUILD_NUMBER = 27;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -73,7 +73,7 @@ public final class DiagnosticActivity extends Activity {
     private static final String UI_LOG_TAG = "TidecrossUi";
     private static final String UI_PREFS = "tidecross_ui_prefs";
     private static final String PREF_DEVELOPER = "developer_mode";
-    private static final String PREF_ONBOARDING = "onboarding_seen_v1_release";
+    private static final String PREF_ONBOARDING = "onboarding_seen_v101";
     private static final String GITHUB_URL = "https://github.com/afive956/Tidecross";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -275,10 +275,13 @@ public final class DiagnosticActivity extends Activity {
         try {
             new AlertDialog.Builder(this)
                     .setTitle("欢迎使用汐渡")
-                    .setMessage("• 短信、iPhone 来电接听与录音由 OPPO 原生提供，汐渡不重复实现。\n"
-                            + "• 汐渡负责 Apple Watch 守护、通知实验、公共流体云、自动恢复实况与本地内容归档。\n"
-                            + "• 通知内容历史默认关闭，仅本机保存并遮蔽敏感内容，可随时关闭或清空。")
+                    .setMessage("• 短信、在 OPPO 上接听 iPhone 电话和通话录音由 OPPO 自带功能完成，汐渡不重复这些功能。\n"
+                            + "• 汐渡可以帮你守护 Apple Watch 连接、管理 iPhone 与 OPPO 的通知，并在需要时保存本机通知文字。\n"
+                            + "• 通知内容历史默认关闭，只保存在本机并自动遮挡敏感数字，随时可关闭或清空。")
                     .setPositiveButton("知道了", null)
+                    .setNeutralButton("使用教程", (dialog, which) ->
+                            startActivity(new Intent(this, GuideActivity.class)
+                                    .putExtra(GuideActivity.EXTRA_SECTION, "usage")))
                     .setOnDismissListener(dialog -> ui.edit().putBoolean(PREF_ONBOARDING, true).apply())
                     .show();
         } catch (Throwable ignored) {
@@ -463,10 +466,10 @@ public final class DiagnosticActivity extends Activity {
         titles.addView(latin, margins(1, 2, 0, 0));
         String subline;
         switch (currentTab) {
-            case 0: subline = "Apple Watch 与跨设备通知中心"; break;
-            case 1: subline = "Apple Watch 连接守护"; break;
-            case 2: subline = "iPhone 与 OPPO 通知桥接"; break;
-            default: subline = "通信共享说明、数据与模块信息"; break;
+            case 0: subline = "手表连接与 iPhone 通知助手"; break;
+            case 1: subline = "自动重连与连接记录"; break;
+            case 2: subline = "iPhone 与 OPPO 通知设置"; break;
+            default: subline = "教程、记录与应用信息"; break;
         }
         TextView subtitle = textView(subline, 13, sub, false);
         titles.addView(subtitle, margins(1, 6, 0, 0));
@@ -510,7 +513,7 @@ public final class DiagnosticActivity extends Activity {
         addHero(s);
 
         addSpace(22);
-        addLabel("通知桥接");
+        addLabel("通知处理");
         LinearLayout bridgeRow = new LinearLayout(this);
         bridgeRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
@@ -522,28 +525,28 @@ public final class DiagnosticActivity extends Activity {
         content.addView(bridgeRow);
 
         addSpace(20);
-        addLabel("守护统计");
+        addLabel("连接统计");
         LinearLayout stats = new LinearLayout(this);
         stats.setOrientation(LinearLayout.HORIZONTAL);
-        stats.addView(statTile(String.valueOf(s.totalRetries), "原生重连", orange), weighted(1f, 0, 0));
-        stats.addView(statTile(String.valueOf(s.totalRecoveries), "成功恢复", green), weighted(1f, 4, 0));
+        stats.addView(statTile(String.valueOf(s.totalRetries), "自动重连", orange), weighted(1f, 0, 0));
+        stats.addView(statTile(String.valueOf(s.totalRecoveries), "恢复成功", green), weighted(1f, 4, 0));
         stats.addView(statTile(String.valueOf(s.totalDisconnects), "检测断开", red), weighted(1f, 4, 0));
         content.addView(stats);
 
         addSpace(20);
-        addLabel("守护摘要");
+        addLabel("连接状态");
         LinearLayout summary = card();
         addInfoRow(summary, "自动重连", s.autoReconnect ? "已开启" : "已关闭", s.autoReconnect ? green : sub);
         addDivider(summary);
-        String stateLine = !s.autoReconnect ? "等待开启自动重连" : ("CONNECTED".equals(s.state) ? "守护在线 · 链路正常" :
-                ("DISCONNECTED".equals(s.state) ? "已接管，等待后台恢复" : "等待连接状态"));
+        String stateLine = !s.autoReconnect ? "自动重连已关闭" : ("CONNECTED".equals(s.state) ? "已连接 · 工作正常" :
+                ("DISCONNECTED".equals(s.state) ? "已断开，正在自动重连" : "尚未连接"));
         addInfoRow(summary, "当前状态", stateLine, "CONNECTED".equals(s.state) ? green : orange);
         addDivider(summary);
-        addInfoRow(summary, "当前连续重试", s.attempts + " / " + WatchGuard.MAX_ATTEMPTS, s.attempts == 0 ? sub : orange);
+        addInfoRow(summary, "本轮重试次数", s.attempts + " / " + WatchGuard.MAX_ATTEMPTS, s.attempts == 0 ? sub : orange);
         content.addView(summary);
 
         addSpace(20);
-        addLabel("最近动态");
+        addLabel("最近记录");
         LinearLayout recent = card();
         List<Event> events = events(s, null, 5);
         if (events.isEmpty()) emptyState(recent, "暂无动态。触发一次 Apple Watch 连接变化或通知，就会记录在这里。");
@@ -556,9 +559,9 @@ public final class DiagnosticActivity extends Activity {
         c.setPadding(dp(15), dp(15), dp(15), dp(15));
         TextView name = textView(title, 13, tint, true);
         c.addView(name);
-        TextView value = textView(enabled ? (outbound ? "应用名单放行" : "全应用放行") : "OPPO 原生过滤", 19, text, true);
+        TextView value = textView(enabled ? (outbound ? "仅选定应用" : "全部普通通知") : "按 OPPO 默认规则", 19, text, true);
         c.addView(value, margins(0, 8, 0, 0));
-        TextView detail = textView(enabled ? ("累计放行 " + allowed + " · 绕过 " + forced) : "本地增强未开启", 12, sub, false);
+        TextView detail = textView(enabled ? ("已处理 " + allowed + " · 绕过拦截 " + forced) : "未开启（按默认规则）", 12, sub, false);
         c.addView(detail, margins(0, 5, 0, 0));
         return c;
     }
@@ -582,47 +585,47 @@ public final class DiagnosticActivity extends Activity {
         addHero(s);
 
         addSpace(20);
-        addLabel("连接守护");
+        addLabel("自动重连");
         LinearLayout guard = card();
-        guard.addView(switchRow("断线后自动重连", "检测到 Apple Watch 断开时，让 OPPO 健康用自己的原生入口重新连接。", s.autoReconnect,
+        guard.addView(switchRow("断线后自动重连", "手表断开后，让 OPPO 健康自动重新连接。", s.autoReconnect,
                 (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     setFlag("set_auto_reconnect", checked);
                     renderCurrent(true);
                 }));
         addDivider(guard);
-        TextView desc = textView("连接成功或取消配对时请勿强制接管。掉线后先等 5 秒让 OPPO 自己恢复；若仍断开，守护才会调用其原生 Apple Watch 连接入口。", 13, sub, false);
+        TextView desc = textView("断开后先等 5 秒，让 OPPO 先自己恢复；如果没有恢复，汐渡会再请 OPPO 健康重连。不要手动强行停止 OPPO 健康。", 13, sub, false);
         desc.setLineSpacing(0f, 1.22f);
         desc.setPadding(dp(2), dp(13), dp(2), dp(2));
         guard.addView(desc);
         content.addView(guard);
 
         addSpace(20);
-        addLabel("恢复策略");
+        addLabel("重连等待时间");
         LinearLayout policy = card();
-        addInfoRow(policy, "第一轮等待", "5 秒", text);
+        addInfoRow(policy, "第一次等待", "5 秒", text);
         addDivider(policy);
-        addInfoRow(policy, "失败退避", "15 / 30 / 60 / 120 / 300 秒", text);
+        addInfoRow(policy, "失败后等待", "15 / 30 / 60 / 120 / 300 秒", text);
         addDivider(policy);
-        addInfoRow(policy, "最多尝试", String.valueOf(WatchGuard.MAX_ATTEMPTS) + " 次", text);
+        addInfoRow(policy, "最多尝试次数", String.valueOf(WatchGuard.MAX_ATTEMPTS) + " 次", text);
         addDivider(policy);
-        addInfoRow(policy, "原生请求超时", "44 秒 · 守护 46.5 秒判定", text);
+        addInfoRow(policy, "单次重连等待上限", "约 45 秒", text);
         content.addView(policy);
 
         addSpace(20);
-        addLabel("守护统计");
+        addLabel("连接统计");
         LinearLayout stats = new LinearLayout(this);
         stats.setOrientation(LinearLayout.HORIZONTAL);
-        stats.addView(statTile(String.valueOf(s.totalRetries), "原生重连", orange), weighted(1f, 0, 0));
-        stats.addView(statTile(String.valueOf(s.totalRecoveries), "成功恢复", green), weighted(1f, 4, 0));
+        stats.addView(statTile(String.valueOf(s.totalRetries), "自动重连", orange), weighted(1f, 0, 0));
+        stats.addView(statTile(String.valueOf(s.totalRecoveries), "恢复成功", green), weighted(1f, 4, 0));
         stats.addView(statTile(String.valueOf(s.totalDisconnects), "检测断开", red), weighted(1f, 4, 0));
         content.addView(stats);
 
         addSpace(20);
-        addLabel("手表事件");
+        addLabel("连接记录");
         LinearLayout list = card();
         List<Event> events = events(s, "watch", 24);
-        if (events.isEmpty()) emptyState(list, "还没有手表连接事件。断开或重新连接 Apple Watch 后会出现在这里。");
+        if (events.isEmpty()) emptyState(list, "还没有连接记录。手表断开或重连后会出现在这里。");
         else addEvents(list, events);
         content.addView(list);
     }
@@ -639,7 +642,7 @@ public final class DiagnosticActivity extends Activity {
         notice.addView(warning);
         String noticeString = both
                 ? "双向同时运行实验已开启（仅测试）：请留意重复通知；OPPO 互联内部通知始终被排除。"
-                : "两个通知方向默认互斥：开启一个会自动关闭另一个，避免回环。";
+                : "两个通知方向默认只能开一个；打开一个会自动关闭另一个，避免通知来回重复。";
         int noticeColor = both ? green : (dark ? Color.rgb(255, 211, 149) : Color.rgb(127, 78, 18));
         TextView noticeText = textView(noticeString, 13, noticeColor, false);
         noticeText.setLineSpacing(0f, 1.2f);
@@ -662,11 +665,11 @@ public final class DiagnosticActivity extends Activity {
         }
 
         addSpace(18);
-        addLabel("入站 · iPhone → OPPO");
+        addLabel("接收 iPhone 通知");
         content.addView(notificationCard(
                 s.inbound,
                 "iphone",
-                "仅调整 OPPO 互联的本地判断；通知的解析、图标和名称仍由 OPPO 原生完成。",
+                "打开后，被 OPPO 拦截的 iPhone 通知可由 OPPO 自己显示；图标和名称仍由 OPPO 提供。",
                 s.totalInboundAllowed, s.totalInboundForced,
                 (buttonView, checked) -> {
                     if (updatingSwitch) return;
@@ -677,11 +680,11 @@ public final class DiagnosticActivity extends Activity {
         content.addView(policyCard(s, true));
 
         addSpace(20);
-        addLabel("出站 · OPPO → iPhone");
+        addLabel("发送 OPPO 通知到 iPhone");
         content.addView(notificationCard(
                 s.outbound,
                 "outbound",
-                "仅调整本机总开关与应用名单判断；OPPO 原生过滤及 iPhone 端是否展示仍保留。",
+                "打开后，本机通知会交给 OPPO 互联发往 iPhone；是否显示仍由 OPPO 和 iPhone 决定。",
                 s.totalOutboundAllowed, s.totalOutboundForced,
                 (buttonView, checked) -> {
                     if (updatingSwitch) return;
@@ -692,19 +695,19 @@ public final class DiagnosticActivity extends Activity {
         content.addView(policyCard(s, false));
 
         addSpace(20);
-        addLabel("通知事件");
+        addLabel("处理记录");
         LinearLayout history = card();
         List<Event> events = events(s, "notification", 30);
-        if (events.isEmpty()) emptyState(history, "还没有通知事件。放行或拦截一条 iPhone / 本机通知后会出现在这里；只记录应用标识与判定结果，不保存通知正文。");
+        if (events.isEmpty()) emptyState(history, "还没有记录。收到或处理一条通知后会出现在这里；只记录应用和结果，不保存通知文字。");
         else addEvents(history, events);
         content.addView(history);
 
-        TextView privacy = textView("元数据事件只保存时间、应用标识与判定结果，最多 120 条，不含正文。下方内容归档独立且默认关闭。", 12, sub, false);
+        TextView privacy = textView("这里只记录时间、应用和结果，最多 120 条，不保存通知文字。下面的内容历史是独立功能，默认关闭。", 12, sub, false);
         privacy.setLineSpacing(0f, 1.2f);
         content.addView(privacy, margins(4, 14, 4, 0));
 
         addSpace(20);
-        addLabel("通知内容历史 · 实验");
+        addLabel("通知内容历史（可选）");
         content.addView(contentArchiveCard());
 
         if (developerMode) {
@@ -713,7 +716,7 @@ public final class DiagnosticActivity extends Activity {
             content.addView(liveNotificationCard());
         }
         addSpace(20);
-        addLabel("自动恢复实况 · APPLE WATCH");
+        addLabel("Apple Watch 恢复提示（可选）");
         content.addView(recoveryLiveCard(s));
         if (developerMode) {
             addSpace(20);
@@ -727,8 +730,8 @@ public final class DiagnosticActivity extends Activity {
         boolean enabled = TideContentArchive.isEnabled(this);
         boolean access = TideContentArchive.hasListenerAccess(this);
         org.json.JSONArray entries = TideContentArchive.entries(this);
-        c.addView(switchRow("保存入站通知标题与正文",
-                "默认关闭。开启并授予通知使用权后，保存 OPPO 互联展示的 iPhone 入站通知；出站仅在 OPPO→iPhone 通知实验开启时，依据 OPPO 放行回调匹配保存。仅本机私有存储，不上传、不导出。",
+        c.addView(switchRow("保存通知文字（仅本机）",
+                "默认关闭。打开并授予「通知使用权」后，会保存 OPPO 显示给你的 iPhone 通知文字；如果也开启了「把本机通知发到 iPhone」，还会保存实际允许发出的本机通知。只存在本机，不上传、不导出。",
                 enabled, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     if (checked && !TideContentArchive.hasListenerAccess(this)) {
@@ -741,7 +744,7 @@ public final class DiagnosticActivity extends Activity {
                     if (checked) {
                         new AlertDialog.Builder(this)
                                 .setTitle("开启通知内容历史？")
-                                .setMessage("开启后，汐渡会在本机保存 OPPO 互联展示的 iPhone 入站通知，以及 OPPO→iPhone 通知实验放行时匹配到的本机通知标题与正文；先遮蔽敏感样式，最多 80 条、7 天自动清除，仅本机存储，不上传、不导出，可随时关闭或清空。")
+                                .setMessage("开启后会在本机保存收到的通知文字，以及实际允许发出的通知文字。手机号、证件/银行卡号和验证码数字会先遮挡；最多 80 条、7 天自动清除，只保存在本机，不上传、不导出，可随时关闭或清空。")
                                 .setNegativeButton("取消", (dialog, which) -> renderCurrent(true))
                                 .setPositiveButton("开启", (dialog, which) -> {
                                     TideContentArchive.setEnabled(this, true);
@@ -762,7 +765,7 @@ public final class DiagnosticActivity extends Activity {
         addDivider(c);
         TextView status = textView("通知使用权：" + (access ? "已授权" : "未授权")
                         + " · 已保存 " + entries.length() + " / " + TideContentArchive.MAX_ENTRIES + " 条\n"
-                        + "自动清除超过 7 天的记录；手机号、身份证/卡号样式及含验证码文案中的数字会先遮蔽。",
+                        + "超过 7 天的会自动删除；手机号、身份证/银行卡号和验证码中的数字会先遮挡。",
                 12, sub, false);
         status.setLineSpacing(0f, 1.2f);
         c.addView(status, margins(2, 10, 2, 0));
@@ -770,7 +773,7 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         Button accessButton = new Button(this);
-        accessButton.setText("通知使用权设置");
+        accessButton.setText("打开通知使用权设置");
         accessButton.setTextSize(13);
         accessButton.setTextColor(text);
         accessButton.setAllCaps(false);
@@ -798,7 +801,7 @@ public final class DiagnosticActivity extends Activity {
         c.addView(actions);
 
         if (entries.length() == 0) {
-            TextView empty = textView("还没有内容记录。开关关闭时不会收集任何标题或正文。", 12, sub, false);
+            TextView empty = textView("还没有保存的通知文字。开关关闭时不会保存任何内容。", 12, sub, false);
             empty.setLineSpacing(0f, 1.2f);
             c.addView(empty, margins(2, 12, 2, 4));
         } else {
@@ -821,9 +824,9 @@ public final class DiagnosticActivity extends Activity {
                 }
                 String source = item.optString("source", "");
                 String meta = dateClock.format(new Date(item.optLong("time", 0L)))
-                        + (item.optBoolean("masked", false) ? " · 已遮蔽" : "")
+                        + (item.optBoolean("masked", false) ? " · 已遮挡" : "")
                         + ("test".equals(source) ? " · 本地测试"
-                        : ("out".equals(source) ? " · 出站" : ("iphone".equals(source) ? " · 入站" : "")));
+                        : ("out".equals(source) ? " · 发出的" : ("iphone".equals(source) ? " · 收到的" : "")));
                 c.addView(textView(meta, 11, sub, false), margins(2, 4, 2, 0));
             }
             if (entries.length() > 20) {
@@ -880,7 +883,7 @@ public final class DiagnosticActivity extends Activity {
     private void confirmClearArchive() {
         new AlertDialog.Builder(this)
                 .setTitle("清空通知内容历史？")
-                .setMessage("只清除独立的入站内容归档，不改变元数据事件、开关、名单或系统通知。清空后无法恢复。")
+                .setMessage("只清除这里保存的通知文字，不改变处理记录、开关、名单或系统通知。清空后无法恢复。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空", (dialog, which) -> {
                     TideContentArchive.clear(this);
@@ -1025,31 +1028,31 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.HORIZONTAL);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = textView("Apple Watch 恢复实况", 17, text, true);
+        TextView title = textView("Apple Watch 恢复提示", 17, text, true);
         heading.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         String badgeText;
         int badgeColor;
         int badgeBack;
         if (!supported) {
-            badgeText = "系统接口不可用";
+            badgeText = "当前系统不支持";
             badgeColor = orange; badgeBack = orangeSoft;
         } else if (!s.watchLive) {
             badgeText = "默认关闭";
             badgeColor = sub; badgeBack = divider;
         } else if (!allowed) {
-            badgeText = "系统未允许提升";
+            badgeText = "系统未允许显示";
             badgeColor = orange; badgeBack = orangeSoft;
         } else if (live.active && live.promoted) {
-            badgeText = "正在系统提升";
+            badgeText = "正在显示";
             badgeColor = green; badgeBack = greenSoft;
         } else if (live.active) {
-            badgeText = "已发布 · 待提升";
+            badgeText = "已发布 · 等候显示";
             badgeColor = orange; badgeBack = orangeSoft;
         } else if ("CONNECTED".equals(s.state)) {
-            badgeText = "已开启 · 待命";
+            badgeText = "已开启 · 待机";
             badgeColor = green; badgeBack = greenSoft;
         } else {
-            badgeText = "已开启 · 当前不发布";
+            badgeText = "已开启 · 当前不显示";
             badgeColor = orange; badgeBack = orangeSoft;
         }
         TextView badge = textView(badgeText, 11, badgeColor, true);
@@ -1059,12 +1062,12 @@ public final class DiagnosticActivity extends Activity {
         c.addView(heading, margins(1, 9, 1, 0));
 
         TextView body = textView(
-                "这是真正的自动场景，不再是手动探测：开启后只有 Apple Watch 先前已连接、现在真实进入断连等待或自动重连时，才会向系统请求一条原生实时通知，流体云短文本为「恢复中」。已连接、待机、普通通知都不会发布。",
+                "打开后，只有手表先前已连接、现在真的断开或正在自动重连时，才会在状态栏/流体云显示「恢复中」。已连接、待机或普通通知都不会显示。",
                 13, sub, false);
         body.setLineSpacing(0f, 1.22f);
         c.addView(body, margins(1, 10, 1, 4));
-        createSwitchRow(c, "自动恢复时显示原生实况",
-                "默认关闭。内容只来自 OPPO 健康报告的真实守护状态；不含手表标识、蓝牙地址、节点或通知正文。",
+        createSwitchRow(c, "恢复连接时显示“恢复中”",
+                "默认关闭。只根据 OPPO 健康报告的真实连接状态显示，不包含手表标识、蓝牙地址或通知内容。",
                 s.watchLive, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     setWatchLiveEnabled(checked);
@@ -1072,41 +1075,41 @@ public final class DiagnosticActivity extends Activity {
                 });
         if (live.active) {
             addDivider(c);
-            addInfoRow(c, "恢复实况", live.promoted ? "FLAG_PROMOTED_ONGOING 已置位" : "已发布 · 尚未标记提升",
+            addInfoRow(c, "显示状态", live.promoted ? "已显示" : "已发布 · 还没有显示出来",
                     live.promoted ? green : orange);
         }
 
         String state;
         int stateColor = sub;
         if (!supported) {
-            state = "当前系统不支持 promoted ongoing，自动恢复实况不可用。";
+            state = "当前系统不支持这个功能。";
         } else if (!s.watchLive) {
-            state = "尚未开启。开关保存在本机，不会在待机时申请或显示胶囊；你也可以随时关闭，关闭会立即撤回正在显示的恢复实况。";
+            state = "尚未开启。打开后只在手表真的断开并重连时显示；关闭会立即撤掉「恢复中」。";
         } else if (!s.autoReconnect) {
-            state = "自动重连已关闭，因此不会发布恢复实况。重新开启自动重连后，下一段真实恢复才会显示。";
+            state = "自动重连已关闭，所以不会显示恢复提示。打开自动重连后，下一次真实恢复才会显示。";
             stateColor = orange;
         } else if (pairingRejected) {
-            state = "OPPO 回报配对异常，守护没有继续自动重试；这不属于进行中的恢复，不会发布实况。";
+            state = "OPPO 报告配对异常，本轮没有继续自动重试，因此不会显示恢复提示。";
             stateColor = orange;
         } else if (exhausted) {
-            state = "本轮自动重试已用尽，不再是进行中的活动，恢复实况已撤回；下次真实重新连接后才会重新评估。";
+            state = "本轮自动重试已结束，不再显示恢复提示；下次真的重新连接后会重新判断。";
             stateColor = orange;
         } else if (!allowed) {
-            state = "开关已开启，但系统尚未允许汐渡请求提升；打开上方系统实时活动设置并允许后才会显示。";
+            state = "开关已开启，但系统还没允许显示。请打开上方的系统设置，允许「流体云显示实时活动」。";
             stateColor = orange;
         } else if ("CONNECTED".equals(s.state)) {
-            state = "开关已开启，Apple Watch 当前已连接：实况保持待命，不占用流体云。真实断线并进入自动恢复时才会出现「恢复中」。";
+            state = "开关已开启，手表当前已连接，正在待机。真的断开并自动重连时会显示「恢复中」。";
             stateColor = green;
         } else if (live.active) {
             state = live.promoted
-                    ? "真实恢复正在进行，系统已提升这条通知。连接成功、关闭自动重连或本开关、或本轮重试耗尽时会立即撤回。"
-                    : "真实恢复正在进行，通知已发出但暂时未读到提升标志；系统可能仍在处理或未允许呈现。";
+                    ? "正在恢复中，系统已经显示这条提示。连接成功、关闭自动重连或本开关、或本轮重试用完后会自动撤掉。"
+                    : "正在恢复中，提示已发出但系统暂时还没显示；可能仍在处理，或还没允许显示。";
             stateColor = live.promoted ? green : orange;
         } else if (WatchLiveNotifier.isCurrentSessionDismissed(this)) {
-            state = "这一轮恢复的实况已被你划掉或移出，本轮不会反复弹出；等恢复结束后的下一次真实断连再提示。";
+            state = "这一轮恢复提示已被你划掉，本轮不会反复弹出；下次真的断开重连再提示。";
             stateColor = orange;
         } else {
-            state = "开关已开启，等待真实恢复状态上报；当前没有活跃的自动恢复实况。";
+            state = "开关已开启，当前手表没有在恢复连接。";
             stateColor = orange;
         }
         TextView status = textView(state, 12, stateColor, false);
@@ -1274,7 +1277,7 @@ public final class DiagnosticActivity extends Activity {
                                           android.widget.CompoundButton.OnCheckedChangeListener listener) {
         LinearLayout c = card();
         String title = "iphone".equals(kind) ? "放行 iPhone 通知" : "放行本机通知到 iPhone";
-        c.addView(switchRow(title, enabled ? ("outbound".equals(kind) ? "实验开关已开启 · 名单外普通应用放行" : "实验开关已开启 · 全应用放行") : "实验开关关闭 · 使用 OPPO 原生过滤", enabled, listener));
+        c.addView(switchRow(title, enabled ? "已开启 · 按下方规则处理" : "已关闭 · 使用 OPPO 默认规则", enabled, listener));
         TextView desc = textView(description, 13, sub, false);
         desc.setLineSpacing(0f, 1.22f);
         desc.setPadding(dp(2), dp(10), dp(2), dp(2));
@@ -1300,17 +1303,17 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout c = card();
         boolean only = inbound ? s.inboundOnly : s.outboundOnly;
         Set<String> allow = inbound ? s.inboundAllow : s.outboundAllow;
-        String title = "仅放行选定应用";
+        String title = "只放行我勾选的应用";
         createSwitchRow(c, title,
-                "关闭：方向实验开启时对全部普通应用生效。开启：只强制放行下面勾选的应用，其它应用保持 OPPO 原生判断。OPPO 互联自身内部通知始终不强制。",
+                "关闭：所有普通应用都按上面的开关处理。打开：只强制放行下面勾选的应用，其它应用按 OPPO 默认规则。",
                 only, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     setFlag(inbound ? "set_inbound_allowlist_only" : "set_outbound_allowlist_only", checked);
                     renderCurrent(true);
                 });
         TextView stateLine = textView(only
-                ? "名单模式：留空时不会强制放行任何应用；已选 " + allow.size() + " 个。"
-                : "当前为全部应用模式；下面勾选会预存名单，但切换为“仅放行选定应用”后才生效。", 12, only ? accent : sub, false);
+                ? "已开启：只有清单里勾选的应用会被强制放行；已选 " + allow.size() + " 个。"
+                : "当前对所有普通应用生效。先勾选应用，再打开这个开关，就会按名单放行。", 12, only ? accent : sub, false);
         stateLine.setLineSpacing(0f, 1.2f);
         c.addView(stateLine, margins(2, 6, 2, 8));
         Map<String, Integer> observed = observedApps(s, inbound);
@@ -1319,7 +1322,7 @@ public final class DiagnosticActivity extends Activity {
             if (!observed.containsKey(saved)) observed.put(saved, 0);
         }
         if (observed.isEmpty()) {
-            emptyState(c, "还没有观察到应用。开启对应方向实验并产生一条通知后，这里会列出应用标识供勾选；只记录元数据。");
+            emptyState(c, "还没有记录到应用。打开上面的通知开关，收到一次通知后这里会出现应用名。");
         } else {
             for (Map.Entry<String, Integer> entry : observed.entrySet()) {
                 addDivider(c);
@@ -1333,7 +1336,7 @@ public final class DiagnosticActivity extends Activity {
                 key.setMaxLines(1);
                 key.setEllipsize(TextUtils.TruncateAt.END);
                 texts.addView(key);
-                TextView count = textView(entry.getValue() == 0 ? "名单已选 · 暂无近期事件" : "已观察到 " + entry.getValue() + " 次", 12, sub, false);
+                TextView count = textView(entry.getValue() == 0 ? "已选中 · 最近没有新通知" : "已看到 " + entry.getValue() + " 次", 12, sub, false);
                 texts.addView(count, margins(0, 3, 0, 0));
                 row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 Switch sw = new Switch(this);
@@ -1373,16 +1376,16 @@ public final class DiagnosticActivity extends Activity {
     // ------------------------------------------------------------------ settings
 
     private void buildSettings(Snapshot s) {
-        addLabel("数据与历史");
+        addLabel("本机记录");
         LinearLayout data = card();
-        addInfoRow(data, "事件记录", s.events.length() + " / 120 条", text);
+        addInfoRow(data, "最近记录", s.events.length() + " / 120 条", text);
         addDivider(data);
-        addInfoRow(data, "累计原生重连", s.totalRetries + " 次", text);
+        addInfoRow(data, "自动重连累计", s.totalRetries + " 次", text);
         addDivider(data);
-        addInfoRow(data, "累计通知放行", (s.totalInboundAllowed + s.totalOutboundAllowed) + " 条", text);
+        addInfoRow(data, "已处理通知累计", (s.totalInboundAllowed + s.totalOutboundAllowed) + " 条", text);
         addDivider(data);
         Button reset = new Button(this);
-        reset.setText("清空统计与事件记录");
+        reset.setText("清空记录和计数");
         reset.setTextSize(15);
         reset.setTextColor(red);
         reset.setAllCaps(false);
@@ -1394,7 +1397,7 @@ public final class DiagnosticActivity extends Activity {
         content.addView(data);
 
         addSpace(20);
-        addLabel("模块信息");
+        addLabel("应用信息");
         LinearLayout info = card();
         addInfoRow(info, "应用", "汐渡 · Tidecross", text);
         addDivider(info);
@@ -1402,11 +1405,11 @@ public final class DiagnosticActivity extends Activity {
         addDivider(info);
         addInfoRow(info, "包名", "org.oppobridge.diagnostic", text);
         addDivider(info);
-        addInfoRow(info, "OPPO 健康作用域", "com.heytap.health", text);
+        addInfoRow(info, "LSPosed 需启用：OPPO 健康", "com.heytap.health", text);
         addDivider(info);
-        addInfoRow(info, "OPPO 互联作用域", "com.oplus.linker", text);
+        addInfoRow(info, "LSPosed 需启用：OPPO 互联", "com.oplus.linker", text);
         addDivider(info);
-        addInfoRow(info, "界面", "汐光玻璃 · 跟随系统深浅色", text);
+        addInfoRow(info, "外观", "汐光玻璃 · 跟随系统深浅色", text);
         content.addView(info);
 
         Button open = new Button(this);
@@ -1428,6 +1431,33 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         op.topMargin = dp(20);
         content.addView(open, op);
+
+        addSpace(20);
+        addLabel("教程");
+        LinearLayout guides = card();
+        Button usage = new Button(this);
+        usage.setText("使用教程");
+        usage.setTextSize(15);
+        usage.setTextColor(accent);
+        usage.setAllCaps(false);
+        usage.setBackground(rounded(accentSoft, 16));
+        usage.setOnClickListener(v -> startActivity(new Intent(this, GuideActivity.class)
+                .putExtra(GuideActivity.EXTRA_SECTION, "usage")));
+        LinearLayout.LayoutParams usageLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        usageLp.topMargin = dp(10);
+        guides.addView(usage, usageLp);
+        Button keep = new Button(this);
+        keep.setText("保活教程");
+        keep.setTextSize(15);
+        keep.setTextColor(text);
+        keep.setAllCaps(false);
+        keep.setBackground(rounded(surfaceAlt, 16));
+        keep.setOnClickListener(v -> startActivity(new Intent(this, GuideActivity.class)
+                .putExtra(GuideActivity.EXTRA_SECTION, "keepalive")));
+        LinearLayout.LayoutParams keepLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        keepLp.topMargin = dp(10);
+        guides.addView(keep, keepLp);
+        content.addView(guides);
 
         addSpace(20);
         addLabel("支持与链接");
@@ -1462,7 +1492,7 @@ public final class DiagnosticActivity extends Activity {
         addSpace(20);
         LinearLayout about = card();
         about.addView(textView("关于汐渡 Tidecross", 16, text, true), margins(0, 9, 0, 0));
-        TextView body = textView("汐渡 Tidecross 是独立的 ColorOS 实验应用，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断。\n\n界面、新图标与汐光玻璃为自绘；原 MiLink Bridge 为 All Rights Reserved，本项目不包含其代码或资源。自有代码以 GPL-3.0-only 发布。", 13, sub, false);
+        TextView body = textView("汐渡 Tidecross 是独立的 ColorOS 工具，非 OPPO、Apple 或小米官方产品。Apple Watch 守护和通知功能复用 OPPO 健康/OPPO 互联自己的连接和发送路径，只调整本地判断。\n\n界面、图标与汐光玻璃为自绘；原 MiLink Bridge 为 All Rights Reserved，本项目不包含其代码或资源。自有代码以 GPL-3.0-only 发布。", 13, sub, false);
         body.setLineSpacing(0f, 1.25f);
         about.addView(body, margins(0, 10, 0, 0));
         about.setPadding(dp(18), dp(9), dp(18), dp(17));
@@ -1484,8 +1514,8 @@ public final class DiagnosticActivity extends Activity {
 
     private void confirmReset() {
         new AlertDialog.Builder(this)
-                .setTitle("清空统计与事件记录？")
-                .setMessage("将清除累计重试、累计放行次数和最近事件列表。不会改变功能开关、应用名单或 OPPO 系统设置。")
+                .setTitle("清空记录和计数？")
+                .setMessage("会清除重连次数、处理通知次数和最近记录。不会改变功能开关、应用名单或 OPPO 系统设置。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空", (dialog, which) -> {
                     try {
@@ -1521,10 +1551,10 @@ public final class DiagnosticActivity extends Activity {
         String title;
         int start, end;
         if (age > 20000L) {
-            title = "守护暂未上报";
+            title = "还没有收到连接状态";
             start = dark ? Color.rgb(86, 112, 143) : Color.rgb(107, 128, 155);
             end = dark ? Color.rgb(61, 83, 113) : Color.rgb(72, 93, 125);
-            heroDetail.setText("请确认 LSPosed 作用域已启用，然后重新打开 OPPO 健康");
+            heroDetail.setText("请检查 LSPosed 中汐渡是否已启用、包含 OPPO 健康，然后打开一次 OPPO 健康");
         } else if ("CONNECTED".equals(s.state)) {
             title = "Apple Watch 已连接";
             start = Color.rgb(8, 184, 154); end = Color.rgb(29, 107, 222);
