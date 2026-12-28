@@ -10,6 +10,9 @@ import android.os.Binder;
 import android.os.Bundle;
 import android.os.Process;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /**
  * Small, explicitly authorized local bridge between the companion app and the hooks running in
  * OPPO Health's :transport process. It is intentionally not a generic file or SQLite provider.
@@ -24,6 +27,7 @@ public final class BridgeProvider extends ContentProvider {
     private static final String TARGET_PACKAGE = "com.heytap.health";
     private static final String LINKER_PACKAGE = "com.oplus.linker";
     private static final Object LOCK = new Object();
+    private static final int MAX_EVENTS = 120;
 
     @Override
     public boolean onCreate() {
@@ -65,6 +69,55 @@ public final class BridgeProvider extends ContentProvider {
         if (!health && !linker) throw new SecurityException("OPPO Health / OPPO Linker hooks only");
     }
 
+    private JSONArray loadEvents(SharedPreferences p) {
+        try {
+            String raw = p.getString("events_json", "[]");
+            return new JSONArray(raw == null ? "[]" : raw);
+        } catch (Throwable error) {
+            return new JSONArray();
+        }
+    }
+
+    /** Append bounded, content-free event metadata. Caller must hold LOCK. */
+    private void appendEventLocked(SharedPreferences p, String category, String kind, String label,
+                                   String detail, boolean forced) {
+        try {
+            JSONArray events = loadEvents(p);
+            JSONObject event = new JSONObject();
+            event.put("time", System.currentTimeMillis());
+            event.put("category", category);
+            event.put("kind", kind);
+            event.put("label", label == null ? "" : label);
+            event.put("detail", detail == null ? "" : detail);
+            event.put("forced", forced);
+            events.put(event);
+            while (events.length() > MAX_EVENTS) events.remove(0);
+            p.edit().putString("events_json", events.toString())
+                    .putLong("events_revision", p.getLong("events_revision", 0L) + 1L)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** OPPO sometimes invokes the listener twice for one post. Collapse identical metadata in a short window. */
+    private boolean isRecentDuplicateLocked(SharedPreferences p, String category, String kind, String label,
+                                            String detail, boolean forced) {
+        try {
+            JSONArray events = loadEvents(p);
+            JSONObject last = events.optJSONObject(events.length() - 1);
+            if (last == null) return false;
+            long age = System.currentTimeMillis() - last.optLong("time", 0L);
+            return age >= 0L && age < 1500L
+                    && category.equals(last.optString("category"))
+                    && kind.equals(last.optString("kind"))
+                    && (label == null ? "" : label).equals(last.optString("label"))
+                    && (detail == null ? "" : detail).equals(last.optString("detail"))
+                    && forced == last.optBoolean("forced", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         if (method == null) return null;
@@ -85,15 +138,113 @@ public final class BridgeProvider extends ContentProvider {
                     requireTargetUid();
                     if (extras == null) return null;
                     synchronized (LOCK) {
-                        prefs().edit()
-                                .putString("state", extras.getString("state", "UNKNOWN"))
-                                .putString("reason", extras.getString("reason", ""))
+                        SharedPreferences p = prefs();
+                        String oldState = p.getString("state", "UNKNOWN");
+                        String newState = extras.getString("state", "UNKNOWN");
+                        String reason = extras.getString("reason", "");
+                        long oldRetry = p.getLong("retry_dispatched", 0L);
+                        long newRetry = extras.getLong("retry_dispatched", 0L);
+                        long totalRetry = p.getLong("total_retries", 0L);
+                        SharedPreferences.Editor editor = p.edit()
+                                .putString("state", newState)
+                                .putString("reason", reason)
                                 .putLong("state_changed_at", extras.getLong("state_changed_at", 0L))
                                 .putLong("last_connected_at", extras.getLong("last_connected_at", 0L))
                                 .putLong("updated_at", extras.getLong("updated_at", 0L))
                                 .putInt("attempts", extras.getInt("attempts", 0))
-                                .putLong("retry_dispatched", extras.getLong("retry_dispatched", 0L))
-                                .commit();
+                                .putLong("retry_dispatched", newRetry);
+                        if (newRetry > oldRetry) {
+                            long delta = newRetry - oldRetry;
+                            totalRetry += delta;
+                            for (long n = 0; n < delta; n++) {
+                                appendEventLocked(p, "watch", "retry", "调用 OPPO 原生重连",
+                                        "第 " + totalRetry + " 次累计原生重试", true);
+                            }
+                        }
+                        editor.putLong("total_retries", totalRetry);
+                        if (!newState.equals(oldState)) {
+                            if ("DISCONNECTED".equals(newState)) {
+                                long disconnects = p.getLong("total_disconnects", 0L) + 1L;
+                                editor.putLong("total_disconnects", disconnects);
+                                appendEventLocked(p, "watch", "disconnected", "Apple Watch 连接断开",
+                                        friendlyWatchReason(reason), false);
+                            } else if ("CONNECTED".equals(newState)) {
+                                boolean reconnected = "DISCONNECTED".equals(oldState) || "CONNECTING".equals(oldState);
+                                if (reconnected && !"UNKNOWN".equals(oldState)) {
+                                    long recoveries = p.getLong("total_recoveries", 0L) + 1L;
+                                    editor.putLong("total_recoveries", recoveries);
+                                    appendEventLocked(p, "watch", "connected", "Apple Watch 已重新连接",
+                                            "累计恢复 " + recoveries + " 次", false);
+                                } else {
+                                    appendEventLocked(p, "watch", "connected", "Apple Watch 已连接", "", false);
+                                }
+                            } else if ("CONNECTING".equals(newState)) {
+                                appendEventLocked(p, "watch", "connecting", "正在连接 Apple Watch", "", false);
+                            }
+                        }
+                        editor.apply();
+                    }
+                    Bundle ack = new Bundle();
+                    ack.putBoolean("ok", true);
+                    return ack;
+                }
+                case "report_event": {
+                    requireTargetUid();
+                    if (extras == null) return null;
+                    String category = extras.getString("category", "");
+                    String key = extras.getString("key", "");
+                    String status = extras.getString("status", "blocked");
+                    String detail = extras.getString("detail", "");
+                    synchronized (LOCK) {
+                        SharedPreferences p = prefs();
+                        boolean forced = "forced".equals(status);
+                        String kind = ("in".equals(category) ? "inbound_" : "outbound_") + status;
+                        String title = ("in".equals(category) ? "iPhone 通知：" : "本机通知 → iPhone：") + key;
+                        String message;
+                        if ("in".equals(category)) {
+                            message = forced ? "已绕过 OPPO 本地拦截并展示" : ("native".equals(status) ? "OPPO 原生允许" : "被 OPPO 拦截");
+                        } else {
+                            message = forced ? "已绕过本机名单拦截并交给 OPPO 代理" : ("native".equals(status) ? "OPPO 代理已接收" : "本机名单拦截");
+                        }
+                        String fullDetail = detail.isEmpty() ? message : message + " · " + detail;
+                        if (isRecentDuplicateLocked(p, category, kind, title, fullDetail, forced)) {
+                            Bundle duplicateAck = new Bundle();
+                            duplicateAck.putBoolean("ok", true);
+                            duplicateAck.putBoolean("duplicate", true);
+                            return duplicateAck;
+                        }
+                        SharedPreferences.Editor editor = p.edit();
+                        boolean allowed = !"blocked".equals(status);
+                        if ("in".equals(category)) {
+                            if (allowed) editor.putLong("total_inbound_allowed", p.getLong("total_inbound_allowed", 0L) + 1L);
+                            if (forced) editor.putLong("total_inbound_forced", p.getLong("total_inbound_forced", 0L) + 1L);
+                            appendEventLocked(p, "in", kind, title, fullDetail, forced);
+                        } else if ("out".equals(category)) {
+                            if (allowed) editor.putLong("total_outbound_allowed", p.getLong("total_outbound_allowed", 0L) + 1L);
+                            if (forced) editor.putLong("total_outbound_forced", p.getLong("total_outbound_forced", 0L) + 1L);
+                            appendEventLocked(p, "out", kind, title, fullDetail, forced);
+                        }
+                        editor.apply();
+                    }
+                    Bundle ack = new Bundle();
+                    ack.putBoolean("ok", true);
+                    return ack;
+                }
+                case "reset_history": {
+                    requireOwnUid();
+                    synchronized (LOCK) {
+                        SharedPreferences p = prefs();
+                        p.edit()
+                                .putString("events_json", "[]")
+                                .putLong("total_retries", 0L)
+                                .putLong("total_inbound_allowed", 0L)
+                                .putLong("total_outbound_allowed", 0L)
+                                .putLong("total_inbound_forced", 0L)
+                                .putLong("total_outbound_forced", 0L)
+                                .putLong("total_recoveries", 0L)
+                                .putLong("total_disconnects", 0L)
+                                .putLong("events_revision", p.getLong("events_revision", 0L) + 1L)
+                                .apply();
                     }
                     Bundle ack = new Bundle();
                     ack.putBoolean("ok", true);
@@ -114,6 +265,15 @@ public final class BridgeProvider extends ContentProvider {
                         out.putBoolean("auto_reconnect", p.getBoolean("auto_reconnect", true));
                         out.putBoolean("notification_unlock", p.getBoolean("notification_unlock", false));
                         out.putBoolean("outbound_unlock", p.getBoolean("outbound_unlock", false));
+                        out.putLong("total_retries", p.getLong("total_retries", 0L));
+                        out.putLong("total_inbound_allowed", p.getLong("total_inbound_allowed", 0L));
+                        out.putLong("total_outbound_allowed", p.getLong("total_outbound_allowed", 0L));
+                        out.putLong("total_inbound_forced", p.getLong("total_inbound_forced", 0L));
+                        out.putLong("total_outbound_forced", p.getLong("total_outbound_forced", 0L));
+                        out.putLong("total_recoveries", p.getLong("total_recoveries", 0L));
+                        out.putLong("total_disconnects", p.getLong("total_disconnects", 0L));
+                        out.putString("events_json", p.getString("events_json", "[]"));
+                        out.putLong("events_revision", p.getLong("events_revision", 0L));
                     }
                     return out;
                 }
@@ -163,6 +323,16 @@ public final class BridgeProvider extends ContentProvider {
             out.putString("error", error.getClass().getSimpleName() + ": " + error.getMessage());
             return out;
         }
+    }
+
+    private static String friendlyWatchReason(String reason) {
+        if (reason == null) return "";
+        if (reason.startsWith("peer_disconnected")) return "系统连接回调报告断开";
+        if (reason.startsWith("panta_failure")) return "OPPO 原生连接请求失败";
+        if (reason.equals("request_timeout")) return "等待连接结果超时";
+        if (reason.equals("pairing_rejected_no_retry")) return "配对被拒绝，未自动重试";
+        if (reason.equals("guard_invoke_failed")) return "调用原生重连失败";
+        return reason.length() > 60 ? reason.substring(0, 60) + "…" : reason;
     }
 
     @Override

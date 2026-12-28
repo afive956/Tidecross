@@ -1,8 +1,8 @@
 # OPLink-Bridge
 
-面向 ColorOS 17 / Android 17 的实验性 LSPosed 模块原型（应用桌面名称仍为“OPPO Watch Bridge”，包名 `org.oppobridge.diagnostic`）：连接 OPPO 健康与 Apple Watch，并对 OPPO 互联的 iPhone 通知本地白名单做可选放行。
+面向 ColorOS 17 / Android 17 的实验性 LSPosed 模块原型（应用桌面名称 **OPLink-Bridge**，包名 `org.oppobridge.diagnostic`）：连接 OPPO 健康与 Apple Watch，并对 OPPO 互联的 iPhone 通知本地白名单做可选放行。
 
-> **状态：v0.5.0-alpha，实验性原型。** 非 OPPO、Apple、小米官方项目，与任何厂商无关联或背书。未复制或分发 MiLink Bridge、OPPO、Apple 的源码、APK 或资源。本项目以 **GPL-3.0-only** 发布，详见仓库根目录 `LICENSE`。
+> **状态：v0.6.3-alpha，测试版本。** `v0.*` 仅用于测试；完成后续功能与回归后正式版才使用 `v1.0.0`。非 OPPO、Apple、小米官方项目，与任何厂商无关联或背书。未复制或分发 MiLink Bridge、OPPO、Apple 的源码、APK 或资源。本项目以 **GPL-3.0-only** 发布，详见仓库根目录 `LICENSE`。
 
 ## 已实现并在实机验证的能力
 
@@ -13,6 +13,19 @@
 | OPPO → iPhone 通知放行 | `com.oplus.linker`；界面实验开关 | 对本机 `com.android.shell` 自生成通知，强制本地总/应用判断后，OPPO 的 `IPhoneAgent` 发给 iPhone、iPhone 请求图标，用户确认 iPhone 实际显示 |
 
 需求与测试来自 ColorOS `17.0.2.301(CN01)`、OPPO 健康 `6.13.3_cca23a1_261221`、OPPO 互联（`com.oplus.linker`）`17.25.6`。其他版本可能变更类名/方法签名，需要重新映射；miss 会安全跳过，不会假装成功。
+
+## v0.6 管理界面
+
+原生 Android 界面，无第三方 UI 依赖，申请权限为零。桌面名 **OPLink-Bridge**；跟随系统深浅色，四个底部导航页面：
+
+- **概览**：Apple Watch 连接大状态卡、入站/出站放行状态、守护统计（原生重连/成功恢复/检测断开）、最近动态。
+- **手表**：自动重连开关、原生重试策略（首轮 5 秒；退避 15/30/60/120/300 秒；最多 8 次；44 秒请求/46.5 秒判定）、守护事件历史。
+- **通知**：入站/出站实验开关、当前放行与绕过累计、互斥警告、最近通知事件。只记录时间、应用标识和判定结果，不保存通知标题/正文/验证码。
+- **设置**：数据统计、清空历史（带确认对话框）、模块/作用域/版本信息、关于与限制说明。
+
+界面通过进程内 Provider 每约 1 秒读取快照，连接状态或事件变化时自动刷新；配置开关立即可用。历史与统计持久化，最多保留最近 120 条事件。累计原生重试按增量累计，OPPO 健康进程重载后不会倒退。Provider 写状态/配置只接受 OPPO 健康或 OPPO 互联 UID，改设置/清历史只接受本应用 UID。
+
+原型的去重/安全收尾：相同通知元数据在 1.5 秒内重复上报只记一次；实验关闭时不写原生拦截历史；出站实验**永不强制 OPPO 互联自身或本诊断应用的内部通知**，降低回环风险。
 
 ## 工作方式
 
@@ -42,20 +55,20 @@
 1. `IphoneRemotePhase2Helper.getEffectiveNotificationEnable(Context)`；
 2. `NotificationFromRemoteRepository.isAppEnabled(Context, pkg)`（本机 63 项候选包中实机仅 6 项启用）。
 
-实验开关 `outbound_unlock` 打开时只将这两处本地判断返回 true，然后交回 OPPO 原生监听器、媒体/进度/摘要等过滤和 `IPhoneAgent`。不会直接创建系统通知或绕过 iPhone/云端拒绝。**两个通知实验目前互斥**，开启一个会自动关闭另一个，以避免两个方向同时强制导致回环；实现去重/回环标记前不要绕过该限制。
+实验开关 `outbound_unlock` 打开时只将这两处本地判断返回 true，然后交回 OPPO 原生监听器、媒体/进度/摘要等过滤和 `IPhoneAgent`。不会直接创建系统通知或绕过 iPhone/云端拒绝。为避免反馈环，OPPO 互联自身和本应用内部通知始终不强制送出。**两个通知实验目前互斥**，开启一个会自动关闭另一个；实现完整回环标记前不要绕过该限制。
 
 ## 安装与使用
 
 环境：已 Root（KernelSU/Magisk）、支持 libxposed API 101 的 LSPosed；本项目实测 LSPosed 2.2.3 / API 102。APK 自身没有申请网络、蓝牙、存储、通知或 Root 权限，Root 仅由 LSPosed 环境提供。
 
 1. 安装构建后的 APK。
-2. LSPosed 启用「OPPO Watch Bridge」。
+2. LSPosed 启用 **OPLink-Bridge**。
 3. 作用域勾选 **OPPO 健康 `com.heytap.health`** 与 **OPPO 互联 `com.oplus.linker`**。
 4. 重载目标进程（仅重启目标应用或按需重启系统；没有刷机、改分区或修改厂商 APK）。
-5. 打开“OPPO Watch Bridge”应用查看连接状态并控制三个开关：自动重连（默认开）、iPhone→OPPO 通知放行（实验）、OPPO→iPhone 通知放行（实验，与入站互斥）。
+5. 打开 **OPLink-Bridge** 应用，在四个页面查看连接状态、历史与控制三个开关：自动重连（默认开）、iPhone→OPPO 通知放行（实验）、OPPO→iPhone 通知放行（实验，与入站互斥）。
 6. 取消 Apple Watch 配对、关闭自动重连或撤销作用域即可停用对应功能。
 
-`BridgeProvider`（authority `org.oppobridge.watchbridge.bridge`）为跨 UID 状态/配置提供最小接口：读配置/写状态只接受 OPPO 健康或 OPPO 互联 UID，读界面快照/改设置只接受本应用 UID，其余 CRUD 不支持；不存储通知正文。
+`BridgeProvider`（authority `org.oppobridge.watchbridge.bridge`）为跨 UID 状态/配置提供最小接口：读配置/写状态只接受 OPPO 健康或 OPPO 互联 UID，读界面快照/改设置/清历史只接受本应用 UID，其余 CRUD 不支持；不存储通知正文。历史为 SharedPreferences 内的有界 JSON 元数据。
 
 ## 构建
 
@@ -74,7 +87,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 - 仅是对上述实际版本的互操作实现；类名、系统设置、进程布局或厂商策略变化可能导致失效，需重新分析实际 APK。
 - 连接守护只处理 OPPO 上层断连后的原生回连，不是射频/蓝牙防断链，不保证所有失败模式恢复；传输层失败、重试耗尽、OPPO 健康进程被杀、蓝牙关闭等未完全覆盖。
 - 通知实验只改变本机布尔判断。媒体、进度、group summary、未接/重复来电、部分短信等原生过滤仍存在；iPhone 未发送 ANCS、连接中断、远端版本/权限/服务策略不满足时仍可能不展示。
-- 当前双向通知实验不能同时开启；没有实现通知历史、去重、自定义图标、按应用管理 UI。OPPO 原生自带的图标/名称映射在已验证的入站通知上工作。
+- 当前双向通知实验不能同时开启。v0.6 已有**元数据级**通知历史（不含标题/正文）与短窗口去重；仍没有完整通知内容历史、自定义图标、按应用白名单 UI。OPPO 原生自带的图标/名称映射在已验证的入站通知上工作。
 - 没有实现也不声称支持原 MiLink Bridge 的通话录音、HFP 对话接续、短信、拨号器、折叠屏等小米专属能力；这些需要针对 ColorOS 组件重新评估。
 - 没有对用户设备进行动态测试之外的恶意软件/安全认证；使用 Root、LSPosed 与实验 Hook 有系统稳定性风险，请自行备份并仅在备用环境尝试。
 

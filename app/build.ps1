@@ -65,8 +65,8 @@ $classesDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'class
 $dexDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'dex')
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $project 'dist')
 
-$versionName = '0.5.0'
-$versionCode = 8
+$versionName = '0.6.3'
+$versionCode = 12
 $artifact = "OPPO-WatchBridge-v$versionName-alpha.apk"
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw 'No Java sources found.' }

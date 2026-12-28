@@ -32,6 +32,13 @@ final class LinkerNotificationHooks {
     private static final String REMOTE_REPOSITORY = "com.oplus.linker.feature.ios.client.repository.NotificationFromRemoteRepository";
     private static final String LISTENER = "com.oplus.linker.feature.ios.client.connection.notification.IosNotificationListenerService";
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
+    private static final ThreadLocal<String> INBOUND_DECISION = new ThreadLocal<>();
+    private static final ThreadLocal<String> INBOUND_APP_ID = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> INBOUND_MASTER_FORCED = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> INBOUND_EXPERIMENT = new ThreadLocal<>();
+    private static final ThreadLocal<String> OUTBOUND_DECISION = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> OUTBOUND_MASTER_FORCED = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> OUTBOUND_EXPERIMENT = new ThreadLocal<>();
 
     private LinkerNotificationHooks() {
     }
@@ -63,6 +70,8 @@ final class LinkerNotificationHooks {
                 boolean originalEnabled = Boolean.TRUE.equals(original);
                 Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
                 boolean force = configEnabled(context, "notification_unlock");
+                INBOUND_EXPERIMENT.set(force);
+                INBOUND_MASTER_FORCED.set(!originalEnabled && force);
                 WatchDiagnosticModule.guardLog(Log.INFO,
                         "[linker] masterEnable original=" + originalEnabled + " force=" + force, null);
                 return force ? Boolean.TRUE : original;
@@ -88,6 +97,10 @@ final class LinkerNotificationHooks {
             String appId = String.valueOf(chain.getArg(1));
             Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
             boolean force = configEnabled(context, "notification_unlock");
+            INBOUND_EXPERIMENT.set(force);
+            String decision = originalEnabled ? "native" : (force ? "forced" : "blocked");
+            INBOUND_DECISION.set(decision);
+            INBOUND_APP_ID.set(appId);
             WatchDiagnosticModule.guardLog(Log.INFO,
                     "[linker] iosAppEnable appId=" + appId + " original=" + originalEnabled + " force=" + force, null);
             return force ? Boolean.TRUE : original;
@@ -102,10 +115,23 @@ final class LinkerNotificationHooks {
             module.hook(method).intercept(chain -> {
                 int bytes = chain.getArg(1) instanceof byte[] ? ((byte[]) chain.getArg(1)).length : -1;
                 long started = android.os.SystemClock.elapsedRealtime();
+                INBOUND_DECISION.remove();
+                INBOUND_APP_ID.remove();
                 Object result = chain.proceed();
+                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
                 WatchDiagnosticModule.guardLog(Log.INFO,
                         "[linker] showAncsNotification entered bytes=" + bytes + " elapsedMs="
                                 + (android.os.SystemClock.elapsedRealtime() - started), null);
+                String decision = INBOUND_DECISION.get();
+                if (decision != null && context != null && Boolean.TRUE.equals(INBOUND_EXPERIMENT.get())) {
+                    if ("native".equals(decision) && Boolean.TRUE.equals(INBOUND_MASTER_FORCED.get())) decision = "forced";
+                    String appId = INBOUND_APP_ID.get();
+                    reportEvent(context, "in", appId == null ? "unknown" : appId, decision);
+                }
+                INBOUND_DECISION.remove();
+                INBOUND_APP_ID.remove();
+                INBOUND_MASTER_FORCED.remove();
+                INBOUND_EXPERIMENT.remove();
                 return result;
             });
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok showAncsNotification", null);
@@ -126,6 +152,8 @@ final class LinkerNotificationHooks {
                 boolean originalEnabled = Boolean.TRUE.equals(original);
                 Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
                 boolean force = configEnabled(context, "outbound_unlock");
+                OUTBOUND_EXPERIMENT.set(force);
+                OUTBOUND_MASTER_FORCED.set(!originalEnabled && force);
                 WatchDiagnosticModule.guardLog(Log.INFO,
                         "[linker] outboundMaster original=" + originalEnabled + " force=" + force, null);
                 return force ? Boolean.TRUE : original;
@@ -147,9 +175,16 @@ final class LinkerNotificationHooks {
                 String pkg = String.valueOf(chain.getArg(1));
                 Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
                 boolean force = configEnabled(context, "outbound_unlock");
+                // Never force OPPO Linker's own internal notifications back through its iPhone agent.
+                // Those include locally displayed ANCS notifications; forcing them would create a loop.
+                boolean selfPackage = "com.oplus.linker".equals(pkg) || "org.oppobridge.diagnostic".equals(pkg);
+                boolean effectiveForce = force && !selfPackage;
+                OUTBOUND_EXPERIMENT.set(force);
+                String decision = originalEnabled ? "native" : (effectiveForce ? "forced" : "blocked");
+                OUTBOUND_DECISION.set(decision);
                 WatchDiagnosticModule.guardLog(Log.INFO,
                         "[linker] outboundAppEnable pkg=" + pkg + " original=" + originalEnabled + " force=" + force, null);
-                return force ? Boolean.TRUE : original;
+                return effectiveForce ? Boolean.TRUE : original;
             });
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok isAppEnabled", null);
         } catch (Throwable error) {
@@ -177,10 +212,25 @@ final class LinkerNotificationHooks {
                 } catch (Throwable ignored) {
                 }
                 long started = android.os.SystemClock.elapsedRealtime();
+                OUTBOUND_DECISION.remove();
+                OUTBOUND_MASTER_FORCED.remove();
+                OUTBOUND_EXPERIMENT.remove();
                 Object result = chain.proceed();
                 WatchDiagnosticModule.guardLog(Log.INFO,
                         "[linker] outboundPosted pkg=" + pkg + " elapsedMs="
                                 + (android.os.SystemClock.elapsedRealtime() - started), null);
+                // The listener service itself is a Context. Use its application context to reach the provider.
+                Context context = chain.getThisObject() instanceof Context ? (Context) chain.getThisObject() : null;
+                String decision = OUTBOUND_DECISION.get();
+                if (decision == null) decision = "blocked";
+                if ("native".equals(decision) && Boolean.TRUE.equals(OUTBOUND_MASTER_FORCED.get())) decision = "forced";
+                boolean selfPackage = "com.oplus.linker".equals(pkg) || "org.oppobridge.diagnostic".equals(pkg);
+                if (context != null && !selfPackage && Boolean.TRUE.equals(OUTBOUND_EXPERIMENT.get())) {
+                    reportEvent(context, "out", pkg, decision);
+                }
+                OUTBOUND_DECISION.remove();
+                OUTBOUND_MASTER_FORCED.remove();
+                OUTBOUND_EXPERIMENT.remove();
                 return result;
             });
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok onNotificationPosted", null);
@@ -196,6 +246,17 @@ final class LinkerNotificationHooks {
             return result != null && result.getBoolean(key, false);
         } catch (Throwable error) {
             return false;
+        }
+    }
+
+    private static void reportEvent(Context context, String category, String key, String status) {
+        try {
+            Bundle data = new Bundle();
+            data.putString("category", category);
+            data.putString("key", key);
+            data.putString("status", status);
+            context.getContentResolver().call(BRIDGE, "report_event", null, data);
+        } catch (Throwable ignored) {
         }
     }
 }
