@@ -38,7 +38,14 @@ public final class BridgeProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
-        return getContext() != null;
+        Context context = getContext();
+        if (context != null) {
+            try {
+                TideRemoteConfig.start(context);
+            } catch (Throwable ignored) {
+            }
+        }
+        return context != null;
     }
 
     private SharedPreferences prefs() {

@@ -245,7 +245,7 @@ final class CallGuardHooks {
         if (direct != null) {
             lastKnownGuard = direct;
             hasKnownGuard = true;
-            logConfigSource("xshared");
+            logConfigSource("remote");
             return direct;
         }
         try {

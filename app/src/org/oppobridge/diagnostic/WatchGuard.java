@@ -49,6 +49,7 @@ final class WatchGuard {
     private static volatile long lastPublishErrorElapsed = 0L;
     private static volatile boolean started = false;
     private static volatile boolean configRequested = false;
+    private static volatile boolean configLogged = false;
 
     private WatchGuard() {
     }
@@ -103,8 +104,13 @@ final class WatchGuard {
         configReadAt = SystemClock.elapsedRealtime();
         Boolean direct = TideModulePrefs.readBoolean("auto_reconnect");
         if (direct != null) {
+            boolean changed = autoReconnect != direct;
             autoReconnect = direct;
             configReadOk = true;
+            if (!configLogged || changed) {
+                configLogged = true;
+                logI("[guard] remote auto_reconnect=" + direct + (changed ? " (changed)" : ""));
+            }
             return;
         }
         if (hostContext == null) return;
@@ -112,8 +118,15 @@ final class WatchGuard {
             Bundle result = hostContext.getContentResolver().call(
                     Uri.parse("content://" + AUTHORITY), "get_config", null, null);
             if (result != null && result.containsKey("auto_reconnect")) {
-                autoReconnect = result.getBoolean("auto_reconnect", true);
+                boolean providerValue = result.getBoolean("auto_reconnect", true);
+                boolean providerChanged = autoReconnect != providerValue;
+                autoReconnect = providerValue;
                 configReadOk = true;
+                if (!configLogged || providerChanged) {
+                    configLogged = true;
+                    logI("[guard] provider auto_reconnect=" + providerValue
+                            + (providerChanged ? " (changed)" : ""));
+                }
             }
         } catch (Throwable error) {
             // Keep the safe prototype default if the companion provider is temporarily busy.

@@ -40,6 +40,16 @@ $apiExpectedSha256 = '31ef4bd9d8e783354c0706ec29e5bd421011e73d20dbb01e08e9cf2658
 $apiDir = Join-Path $project 'libs\libxposed\api-101.0.1'
 $apiAar = Join-Path $apiDir 'api-101.0.1.aar'
 $apiJar = Join-Path $apiDir 'classes.jar'
+$serviceVersion = '101.0.0'
+$serviceExpectedSha256 = '3cc752c159422d83ed417f7406cbb4f4e69b68bf79009189529584b27f3f7802'
+$serviceDir = Join-Path $project 'libs\libxposed\service-101.0.0'
+$serviceAar = Join-Path $serviceDir 'service-101.0.0.aar'
+$serviceJar = Join-Path $serviceDir 'classes.jar'
+$interfaceVersion = '101.0.0'
+$interfaceExpectedSha256 = 'cfc424e70c7457a8a26caf13b76fbec8e703398677d2ce3bc3da6d3f162e84f4'
+$interfaceDir = Join-Path $project 'libs\libxposed\interface-101.0.0'
+$interfaceAar = Join-Path $interfaceDir 'interface-101.0.0.aar'
+$interfaceJar = Join-Path $interfaceDir 'classes.jar'
 if (-not (Test-Path -LiteralPath $apiJar)) {
     if (-not (Test-Path -LiteralPath $apiAar)) {
         New-Item -ItemType Directory -Force -Path $apiDir | Out-Null
@@ -54,7 +64,35 @@ if (-not (Test-Path -LiteralPath $apiJar)) {
     if ($LASTEXITCODE -ne 0) { throw 'Failed to extract classes.jar from libxposed AAR.' }
 }
 
-foreach ($required in @($javac, $keytool, $androidJar, $apiJar, (Join-Path $buildTools 'aapt2.exe'), (Join-Path $buildTools 'd8.bat'), (Join-Path $buildTools 'zipalign.exe'), (Join-Path $buildTools 'apksigner.bat'))) {
+if (-not (Test-Path -LiteralPath $serviceJar)) {
+    if (-not (Test-Path -LiteralPath $serviceAar)) {
+        New-Item -ItemType Directory -Force -Path $serviceDir | Out-Null
+        $url = $ApiMavenBase.TrimEnd('/') + '/io/github/libxposed/service/' + $serviceVersion + '/service-' + $serviceVersion + '.aar'
+        Write-Host "Downloading libxposed service from $url"
+        & curl.exe -fsSL --retry 3 --max-time 120 $url -o $serviceAar
+        if ($LASTEXITCODE -ne 0) { throw "Failed to download libxposed service AAR (exit $LASTEXITCODE)." }
+    }
+    $hash = (Get-FileHash -LiteralPath $serviceAar -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $serviceExpectedSha256) { throw "libxposed service AAR SHA-256 mismatch: $hash" }
+    & $python (Join-Path $project 'tools\extract_aar.py') $serviceAar $serviceJar
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to extract classes.jar from libxposed service AAR.' }
+}
+
+if (-not (Test-Path -LiteralPath $interfaceJar)) {
+    if (-not (Test-Path -LiteralPath $interfaceAar)) {
+        New-Item -ItemType Directory -Force -Path $interfaceDir | Out-Null
+        $url = $ApiMavenBase.TrimEnd('/') + '/io/github/libxposed/interface/' + $interfaceVersion + '/interface-' + $interfaceVersion + '.aar'
+        Write-Host "Downloading libxposed interface from $url"
+        & curl.exe -fsSL --retry 3 --max-time 120 $url -o $interfaceAar
+        if ($LASTEXITCODE -ne 0) { throw "Failed to download libxposed interface AAR (exit $LASTEXITCODE)." }
+    }
+    $hash = (Get-FileHash -LiteralPath $interfaceAar -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $interfaceExpectedSha256) { throw "libxposed interface AAR SHA-256 mismatch: $hash" }
+    & $python (Join-Path $project 'tools\extract_aar.py') $interfaceAar $interfaceJar
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to extract classes.jar from libxposed interface AAR.' }
+}
+
+foreach ($required in @($javac, $keytool, $androidJar, $apiJar, $serviceJar, $interfaceJar, (Join-Path $buildTools 'aapt2.exe'), (Join-Path $buildTools 'd8.bat'), (Join-Path $buildTools 'zipalign.exe'), (Join-Path $buildTools 'apksigner.bat'))) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Missing build tool: $required" }
 }
 
@@ -75,13 +113,13 @@ $classesDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'class
 $dexDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'dex')
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $resolvedRoot 'dist')
 
-$versionName = '1.2.9'
-$versionCode = 39
+$versionName = '1.3.0'
+$versionCode = 40
 $artifact = "Tidecross-v$versionName.apk"
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw 'No Java sources found.' }
 Write-Host "Compiling $($sources.Count) Java source files against Android API 37 and compile-only libxposed API 101..."
-& $javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath "$androidJar;$apiJar" -d $classesDir.FullName @sources
+& $javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -classpath "$androidJar;$apiJar;$serviceJar;$interfaceJar" -d $classesDir.FullName @sources
 if ($LASTEXITCODE -ne 0) { throw "javac failed: $LASTEXITCODE" }
 
 $resApk = Join-Path $build 'resources.apk'
@@ -95,7 +133,7 @@ if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
 $classesJar = Join-Path $build 'classes.jar'
 & (Join-Path $JdkHome 'bin\jar.exe') cf $classesJar -C $classesDir.FullName .
 if ($LASTEXITCODE -ne 0) { throw "jar failed: $LASTEXITCODE" }
-& (Join-Path $buildTools 'd8.bat') --debug --min-api 34 --lib $androidJar --classpath $apiJar --output $dexDir.FullName $classesJar
+& (Join-Path $buildTools 'd8.bat') --debug --min-api 34 --lib $androidJar --classpath $apiJar --output $dexDir.FullName $classesJar $serviceJar $interfaceJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed: $LASTEXITCODE" }
 $dex = Join-Path $dexDir.FullName 'classes.dex'
 if (-not (Test-Path -LiteralPath $dex)) { throw 'DEX was not generated.' }

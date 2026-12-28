@@ -40,6 +40,7 @@ public final class WatchDiagnosticModule extends XposedModule {
     public void onPackageLoaded(XposedModuleInterface.PackageLoadedParam param) {
         try {
             instance = this;
+            TideModulePrefs.setFramework(this);
             if (!param.isFirstPackage()) return;
             final ClassLoader cl = param.getDefaultClassLoader();
             final String process = Application.getProcessName();

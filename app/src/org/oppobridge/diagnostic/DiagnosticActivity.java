@@ -64,8 +64,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.2.9";
-    private static final int BUILD_NUMBER = 39;
+    private static final String VERSION_LABEL = "v1.3.0";
+    private static final int BUILD_NUMBER = 40;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String[] HOOK_PACKAGES = {
@@ -147,7 +147,8 @@ public final class DiagnosticActivity extends Activity {
     private LinearLayout heroCard;
     private TextView heroStatus;
     private TextView heroDetail;
-    private TextView heroIphone;
+    private TextView heroIphoneStatus;
+    private TextView heroIphoneDetail;
     private LinearLayout iphoneHeroCard;
     private TextView iphoneHeroStatus;
     private TextView iphoneHeroDetail;
@@ -188,6 +189,7 @@ public final class DiagnosticActivity extends Activity {
                     renderCurrent(true);
                 } else {
                     applyHero(s);
+                    applyIphoneHero(s);
                 }
                 scheduleDockRefresh();
             } catch (Throwable ignored) {
@@ -441,7 +443,8 @@ public final class DiagnosticActivity extends Activity {
         heroCard = null;
         heroStatus = null;
         heroDetail = null;
-        heroIphone = null;
+        heroIphoneStatus = null;
+        heroIphoneDetail = null;
         iphoneHeroCard = null;
         iphoneHeroStatus = null;
         iphoneHeroDetail = null;
@@ -2377,25 +2380,32 @@ public final class DiagnosticActivity extends Activity {
             title = tr("Apple Watch 已连接", "Apple Watch connected");
             start = Color.rgb(8, 184, 154); end = Color.rgb(29, 107, 222);
             heroDetail.setText(tr("状态稳定 · 最近变化 ", "Stable · changed ") + clock.format(new Date(s.stateChangedAt))
-                    + tr(" · 心跳 ", " · heartbeat ") + ago(age));
+                    + tr(" · 最近上报 ", " · last report ") + ago(age));
         } else if ("CONNECTING".equals(s.state)) {
             title = tr("正在连接 Apple Watch…", "Connecting to Apple Watch…");
             start = Color.rgb(248, 159, 52); end = Color.rgb(232, 96, 71);
-            heroDetail.setText(tr("OPPO 原生连接流程进行中 · 心跳 ", "OPPO native connection in progress · heartbeat ") + ago(age));
+            heroDetail.setText(tr("OPPO 原生连接流程进行中 · 最近上报 ", "OPPO native connection in progress · last report ") + ago(age));
         } else if ("DISCONNECTED".equals(s.state)) {
-            title = s.autoReconnect ? tr("已断开 · 自动重连接管", "Disconnected · auto-reconnecting")
-                    : tr("Apple Watch 已断开", "Apple Watch disconnected");
             start = Color.rgb(239, 99, 137); end = Color.rgb(184, 54, 112);
-            heroDetail.setText(tr("连续重试 ", "Retries ") + s.attempts + " / " + WatchGuard.MAX_ATTEMPTS
-                    + tr(" · 心跳 ", " · heartbeat ") + ago(age));
+            if (!s.autoReconnect) {
+                title = tr("Apple Watch 已断开", "Apple Watch disconnected");
+                heroDetail.setText(tr("自动重连已关闭 · 最近上报 ", "Auto-reconnect is off · last report ") + ago(age));
+            } else if (s.attempts >= WatchGuard.MAX_ATTEMPTS) {
+                title = tr("Apple Watch 已断开 · 本轮重试已用完", "Apple Watch disconnected · retries used up");
+                heroDetail.setText(tr("已重试 ", "Retried ") + s.attempts
+                        + tr(" 次仍未连接 · 最近上报 ", " times without success · last report ") + ago(age));
+            } else {
+                title = tr("已断开 · 自动重连中", "Disconnected · auto-reconnecting");
+                heroDetail.setText(tr("自动重连 ", "Auto-reconnect ") + s.attempts + " / " + WatchGuard.MAX_ATTEMPTS
+                        + tr(" 次 · 最近上报 ", " · last report ") + ago(age));
+            }
         } else {
             title = tr("等待 OPPO 健康上报", "Waiting for OPPO Health");
             start = Color.rgb(94, 121, 151); end = Color.rgb(76, 108, 164);
-            heroDetail.setText(tr("模块已连接本地 Provider · 心跳 ", "Module connected to local provider · heartbeat ") + ago(age));
+            heroDetail.setText(tr("模块已连接本地 Provider · 最近上报 ", "Module connected to local provider · last report ") + ago(age));
         }
         heroStatus.setText(title);
         heroCard.setBackground(TideVisuals.hero(this, start, end));
-        if (heroIphone != null) heroIphone.setText(iphoneLinkLabel(s));
         applyIphoneHero(s);
     }
 
@@ -2418,7 +2428,6 @@ public final class DiagnosticActivity extends Activity {
     }
 
     private void applyIphoneHero(Snapshot s) {
-        if (iphoneHeroCard == null || iphoneHeroStatus == null || iphoneHeroDetail == null) return;
         String raw = "";
         int attempts = 0;
         long time = 0L;
@@ -2460,7 +2469,7 @@ public final class DiagnosticActivity extends Activity {
             start = Color.rgb(248, 159, 52); end = Color.rgb(232, 96, 71);
         } else if (TideGuardMonitor.STATE_DISCONNECTED.equals(resolved)) {
             if (s.iphoneAutoReconnect) {
-                title = tr("iPhone 已断开 · 自动重连接管", "iPhone disconnected · auto-reconnecting");
+                title = tr("iPhone 已断开 · 自动重连中", "iPhone disconnected · auto-reconnecting");
                 detail = tr("自动重连会持续尝试 · 最近上报 ", "Auto-reconnect keeps trying · last report ")
                         + ago(age);
             } else {
@@ -2473,9 +2482,13 @@ public final class DiagnosticActivity extends Activity {
             detail = tr("最近上报 ", "Last report ") + ago(age);
             start = Color.rgb(239, 99, 137); end = Color.rgb(184, 54, 112);
         }
-        iphoneHeroStatus.setText(title);
-        iphoneHeroDetail.setText(detail);
-        iphoneHeroCard.setBackground(TideVisuals.hero(this, start, end));
+        if (iphoneHeroCard != null && iphoneHeroStatus != null && iphoneHeroDetail != null) {
+            iphoneHeroStatus.setText(title);
+            iphoneHeroDetail.setText(detail);
+            iphoneHeroCard.setBackground(TideVisuals.hero(this, start, end));
+        }
+        if (heroIphoneStatus != null) heroIphoneStatus.setText(title);
+        if (heroIphoneDetail != null) heroIphoneDetail.setText(detail);
     }
 
     /** Parsed iPhone link state: CONNECTED / DISCONNECTED / STALE / UNKNOWN. */
@@ -2508,7 +2521,7 @@ public final class DiagnosticActivity extends Activity {
         if (TideGuardMonitor.STATE_STALE.equals(state)) return tr("iPhone 连接状态待确认", "iPhone connection status pending");
         if (TideGuardMonitor.STATE_UNKNOWN.equals(state)) return tr("iPhone 连接：等待 OPPO 互联上报", "iPhone connection: waiting for OPPO Linker");
         if (TideGuardMonitor.STATE_CONNECTING.equals(raw)) return tr("iPhone 正在重连…", "Reconnecting to iPhone…");
-        if (s.iphoneAutoReconnect) return tr("iPhone 已断开 · 等待自动重连", "iPhone disconnected · auto-reconnect pending");
+        if (s.iphoneAutoReconnect) return tr("iPhone 已断开 · 自动重连中", "iPhone disconnected · auto-reconnecting");
         return tr("iPhone 未连接", "iPhone not connected");
     }
 
@@ -2555,13 +2568,13 @@ public final class DiagnosticActivity extends Activity {
         addGuardRow(c, tr("OPPO 健康 · 手表守护", "OPPO Health · watch guard"),
                 processHeartbeat(s, "com.heytap.health"), now, false);
         addDivider(c);
-        addGuardRow(c, tr("OPPO 互联 · 通知守护", "OPPO Linker · alert guard"),
+        addGuardRow(c, tr("OPPO 互联 · 通知与 iPhone 守护", "OPPO Linker · alerts & iPhone guard"),
                 processHeartbeat(s, "com.oplus.linker"), now, false);
         addDivider(c);
         addGuardRow(c, tr("电话 · 来电保护", "Phone · call guard"),
                 processHeartbeat(s, "com.android.incallui"), now, true);
-        TextView note = textView(tr("每个守护进程每 15 秒上报一次心跳；超过 45 秒未更新视为未在线。",
-                "Each guard reports a heartbeat every 15 seconds; offline after 45 seconds without one."), 12, sub, false);
+        TextView note = textView(tr("守护进程每 15 秒自动更新一次状态；超过 45 秒没有更新，会显示为未在线。",
+                "Each guard refreshes its status every 15 seconds; shown as offline after 45 seconds without an update."), 12, sub, false);
         note.setLineSpacing(0f, 1.2f);
         c.addView(note, margins(2, 8, 2, 0));
         return c;
@@ -2575,7 +2588,7 @@ public final class DiagnosticActivity extends Activity {
             value = tr("在线 · ", "Online · ") + ago(now - heartbeatMs);
             color = green;
         } else if (callGuard) {
-            value = tr("等待来电加载", "Loads on next call");
+            value = tr("来电时启动", "Starts on next call");
             color = sub;
         } else {
             value = heartbeatMs > 0L ? tr("未在线", "Offline") : tr("尚未上报", "No report yet");
@@ -3123,7 +3136,7 @@ public final class DiagnosticActivity extends Activity {
         titles.addView(latin, margins(1, 2, 0, 0));
         String subline;
         switch (currentTab) {
-            case 0: subline = tr("手表连接与 iPhone 通知", "Watch link & iPhone alerts"); break;
+            case 0: subline = tr("设备连接与通知守护", "Device links & alerts"); break;
             case 1: subline = tr("自动重连与连接记录", "Auto-reconnect & history"); break;
             case 2: subline = tr("iPhone 连接守护与通知", "iPhone guard & notifications"); break;
             default: subline = tr("语言、外观与应用信息", "Language, appearance & app info"); break;
@@ -3147,16 +3160,24 @@ public final class DiagnosticActivity extends Activity {
         heroCard.setOrientation(LinearLayout.VERTICAL);
         heroCard.setPadding(dp(24), dp(22), dp(24), dp(22));
         heroCard.setElevation(0f);
-        TextView eyebrow = textView(tr("APPLE WATCH · OPPO 健康", "APPLE WATCH · OPPO HEALTH"), 11, Color.argb(225, 255, 255, 255), true);
+        TextView eyebrow = textView(tr("连接状态 · APPLE WATCH / iPHONE", "LINK STATUS · APPLE WATCH / iPHONE"), 11, Color.argb(225, 255, 255, 255), true);
         eyebrow.setLetterSpacing(0.08f);
         heroCard.addView(eyebrow);
-        heroStatus = textView("", 28, Color.WHITE, true);
-        heroCard.addView(heroStatus, margins(0, 12, 0, 0));
+        TextView watchLabel = textView(tr("APPLE WATCH · OPPO 健康", "APPLE WATCH · OPPO HEALTH"), 10.5f, Color.argb(205, 255, 255, 255), true);
+        heroCard.addView(watchLabel, margins(0, 14, 0, 0));
+        heroStatus = textView("", 26, Color.WHITE, true);
+        heroCard.addView(heroStatus, margins(0, 6, 0, 0));
         heroDetail = textView("", 13, Color.argb(225, 255, 255, 255), false);
         heroDetail.setLineSpacing(0f, 1.16f);
-        heroCard.addView(heroDetail, margins(0, 10, 0, 0));
-        heroIphone = textView("", 13, Color.argb(225, 255, 255, 255), false);
-        heroCard.addView(heroIphone, margins(0, 6, 0, 0));
+        heroCard.addView(heroDetail, margins(0, 8, 0, 0));
+        heroCard.addView(new Space(this), new LinearLayout.LayoutParams(1, dp(14)));
+        TextView iphoneLabel = textView(tr("iPHONE · OPPO 互联", "iPHONE · OPPO LINKER"), 10.5f, Color.argb(205, 255, 255, 255), true);
+        heroCard.addView(iphoneLabel);
+        heroIphoneStatus = textView("", 22, Color.WHITE, true);
+        heroCard.addView(heroIphoneStatus, margins(0, 6, 0, 0));
+        heroIphoneDetail = textView("", 13, Color.argb(225, 255, 255, 255), false);
+        heroIphoneDetail.setLineSpacing(0f, 1.16f);
+        heroCard.addView(heroIphoneDetail, margins(0, 8, 0, 0));
         content.addView(heroCard);
         applyHero(s);
     }
@@ -3345,12 +3366,21 @@ public final class DiagnosticActivity extends Activity {
         v2Section("iPhone 连接记录", "iPhone connection history");
         LinearLayout iphoneHistory = card();
         List<Event> iphoneEvents = events(s, "iphone", 24);
-        if (iphoneEvents.isEmpty()) {
-            emptyState(iphoneHistory, tr("还没有连接记录。iPhone 断开或重连后会出现在这里。",
-                    "No connection history yet. iPhone disconnects and reconnects will appear here."));
-        } else {
-            addEvents(iphoneHistory, iphoneEvents);
-            iphoneHistory.addView(textView(tr("仅显示最近 24 条。", "Showing the latest 24."), 12, sub, false), margins(2, 8, 2, 4));
+        boolean iphoneHistoryExpanded = isExpanded("iphone_events");
+        addCollapseToggle(iphoneHistory, "iphone_events",
+                iphoneHistoryExpanded ? tr("收起连接记录", "Hide connection history")
+                        : tr("展开连接记录（" + iphoneEvents.size() + " 条）",
+                        "Show connection history (" + iphoneEvents.size() + ")"),
+                tr("收起连接记录", "Hide connection history"), 4);
+        if (iphoneHistoryExpanded) {
+            addDivider(iphoneHistory);
+            if (iphoneEvents.isEmpty()) {
+                emptyState(iphoneHistory, tr("还没有连接记录。iPhone 断开或重连后会出现在这里。",
+                        "No connection history yet. iPhone disconnects and reconnects will appear here."));
+            } else {
+                addEvents(iphoneHistory, iphoneEvents);
+                iphoneHistory.addView(textView(tr("仅显示最近 24 条。", "Showing the latest 24."), 12, sub, false), margins(2, 8, 2, 4));
+            }
         }
         content.addView(iphoneHistory);
 
@@ -3708,8 +3738,8 @@ public final class DiagnosticActivity extends Activity {
                 checkedAt > 0L ? ago(Math.max(0L, now - checkedAt)) : tr("尚未检查", "Not yet"), sub);
         addDivider(c);
         c.addView(switchRow(tr("Root 守护", "Root guard"),
-                tr("首次开启需授权 root；每分钟轻量检查，进程消失或 5 分钟无心跳时重新拉起。",
-                        "Root access is requested on first enable; a light once-a-minute check restarts a missing process or one without a heartbeat for 5 minutes."),
+                tr("首次开启需授权 root；每分钟轻量检查，进程消失或 5 分钟没有状态更新时重新拉起。",
+                        "Root access is requested on first enable; a light once-a-minute check restarts a missing process or one with no status update for 5 minutes."),
                 enabled, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     if (checked) {
@@ -3717,8 +3747,8 @@ public final class DiagnosticActivity extends Activity {
                         buttonView.setChecked(false);
                         updatingSwitch = false;
                         showTideDialog(tr("开启 Root 守护？", "Enable root guard?"),
-                                tr("开启后，Root 守护会在 OPPO 健康或 OPPO 互联进程消失、或模块心跳超过 5 分钟未更新时，用 root 重新拉起或强停并重启对应进程。通话中会延后，不会重启手机、切换蓝牙或清除数据。\n\n守护脚本每分钟检查一次，不持有唤醒锁，也不常驻 Java 进程。",
-                                        "When enabled, root restarts OPPO Health or OPPO Linker if the process disappears or its module heartbeat is older than 5 minutes. It defers during calls and never reboots, toggles Bluetooth or clears data.\n\nThe script checks once a minute, holds no wake lock and runs no Java daemon."),
+                                tr("开启后，Root 守护会在 OPPO 健康或 OPPO 互联进程消失、或模块超过 5 分钟没有状态更新时，用 root 重新拉起或强停并重启对应进程。通话中会延后，不会重启手机、切换蓝牙或清除数据。\n\n守护脚本每分钟检查一次，不持有唤醒锁，也不常驻 Java 进程。",
+                                        "When enabled, root restarts OPPO Health or OPPO Linker if the process disappears or its module status has not updated for 5 minutes. It defers during calls and never reboots, toggles Bluetooth or clears data.\n\nThe script checks once a minute, holds no wake lock and runs no Java daemon."),
                                 tr("开启", "Enable"), () -> {
                                     TideRootGuard.enableAsync(this, () -> runOnUiThread(() -> {
                                         if (TideRootGuard.rootDenied()) {
@@ -3780,8 +3810,8 @@ public final class DiagnosticActivity extends Activity {
         logLp.leftMargin = dp(4);
         actions.addView(log, logLp);
         c.addView(actions, margins(2, 10, 2, 0));
-        TextView note = textView(tr("只检测并恢复 OPPO 健康 / OPPO 互联；每分钟仅检查进程和心跳，不持有唤醒锁。",
-                "Only monitors and restarts OPPO Health / OPPO Linker; each minute checks process and heartbeat only, with no wake lock."), 12, sub, false);
+        TextView note = textView(tr("只检测并恢复 OPPO 健康 / OPPO 互联；每分钟仅检查进程和状态更新，不持有唤醒锁。",
+                "Only monitors and restarts OPPO Health / OPPO Linker; each minute checks process and status freshness only, with no wake lock."), 12, sub, false);
         note.setLineSpacing(0f, 1.2f);
         c.addView(note, margins(2, 8, 2, 0));
         return c;

@@ -62,7 +62,24 @@ def main() -> int:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    classpath = os.pathsep.join([str(android_jar), str(api_jar)])
+    classpath_items = [str(android_jar), str(api_jar)]
+    service_candidates = (
+        module / "libs" / "libxposed" / "service-101.0.0" / "classes.jar",
+        module / "libs" / "service-classes.jar",
+    )
+    interface_candidates = (
+        module / "libs" / "libxposed" / "interface-101.0.0" / "classes.jar",
+        module / "libs" / "interface-classes.jar",
+    )
+    service_jar = next((p for p in service_candidates if p.is_file()), None)
+    interface_jar = next((p for p in interface_candidates if p.is_file()), None)
+    if service_jar is None or interface_jar is None:
+        print("libxposed service/interface classes.jar not found under libs/; "
+              "run app/build.ps1 once to fetch them from Maven Central.", file=sys.stderr)
+        return 2
+    classpath_items.append(str(service_jar))
+    classpath_items.append(str(interface_jar))
+    classpath = os.pathsep.join(classpath_items)
     print("Compiling %d sources for host tests..." % len(sources))
     compile_cmd = [
         javac, "-encoding", "UTF-8", "-source", "8", "-target", "8", "-Xlint:-options",
