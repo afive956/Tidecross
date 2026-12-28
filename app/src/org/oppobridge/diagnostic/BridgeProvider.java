@@ -27,10 +27,10 @@ import java.util.Set;
  */
 public final class BridgeProvider extends ContentProvider {
     static final String AUTHORITY = WatchGuard.AUTHORITY;
-    private static final String PREFS = "oppowatch_bridge_guard";
+    static final String PREFS = "oppowatch_bridge_guard";
     private static final String TARGET_PACKAGE = "com.heytap.health";
     private static final String LINKER_PACKAGE = "com.oplus.linker";
-    private static final Object LOCK = new Object();
+    static final Object LOCK = new Object();
     private static final int MAX_EVENTS = 120;
 
     @Override
@@ -188,6 +188,7 @@ public final class BridgeProvider extends ContentProvider {
                             }
                         }
                         editor.apply();
+                        WatchLiveNotifier.refreshLocked(getContext(), p);
                     }
                     Bundle ack = new Bundle();
                     ack.putBoolean("ok", true);
@@ -268,6 +269,7 @@ public final class BridgeProvider extends ContentProvider {
                         out.putInt("attempts", p.getInt("attempts", 0));
                         out.putLong("retry_dispatched", p.getLong("retry_dispatched", 0L));
                         out.putBoolean("auto_reconnect", p.getBoolean("auto_reconnect", true));
+                        out.putBoolean("watch_live_enabled", p.getBoolean(WatchLiveNotifier.PREF_ENABLED, false));
                         out.putBoolean("notification_unlock", p.getBoolean("notification_unlock", false));
                         out.putBoolean("outbound_unlock", p.getBoolean("outbound_unlock", false));
                         out.putLong("total_retries", p.getLong("total_retries", 0L));
@@ -287,10 +289,24 @@ public final class BridgeProvider extends ContentProvider {
                     requireOwnUid();
                     boolean enabled = extras == null || extras.getBoolean("enabled", true);
                     synchronized (LOCK) {
-                        prefs().edit().putBoolean("auto_reconnect", enabled).apply();
+                        SharedPreferences p = prefs();
+                        p.edit().putBoolean("auto_reconnect", enabled).apply();
+                        WatchLiveNotifier.refreshLocked(getContext(), p);
                     }
                     Bundle out = new Bundle();
                     out.putBoolean("auto_reconnect", enabled);
+                    return out;
+                }
+                case "set_watch_live_enabled": {
+                    requireOwnUid();
+                    boolean enabled = extras != null && extras.getBoolean("enabled", false);
+                    synchronized (LOCK) {
+                        SharedPreferences p = prefs();
+                        p.edit().putBoolean(WatchLiveNotifier.PREF_ENABLED, enabled).apply();
+                        WatchLiveNotifier.refreshLocked(getContext(), p);
+                    }
+                    Bundle out = new Bundle();
+                    out.putBoolean("watch_live_enabled", enabled);
                     return out;
                 }
                 case "set_notification_unlock": {

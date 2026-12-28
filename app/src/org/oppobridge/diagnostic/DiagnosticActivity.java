@@ -58,8 +58,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.9.0-alpha";
-    private static final int BUILD_NUMBER = 16;
+    private static final String VERSION_LABEL = "v0.10.0-alpha";
+    private static final int BUILD_NUMBER = 17;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -91,6 +91,7 @@ public final class DiagnosticActivity extends Activity {
     private boolean probeSent, probeDenied, liveDenied;
     private String liveError = "";
     private boolean shownProbeActive, shownLiveActive, shownLivePromoted, shownCanPromote, shownPlatformCapable;
+    private boolean shownWatchLive, shownRecoveryActive, shownRecoveryPromoted, shownRecoveryDismissed;
     private boolean platformBackdropBlur;
     private TideVisuals.Backdrop backdropView;
     private TideVisuals.GlassDrawable dockGlass;
@@ -114,11 +115,16 @@ public final class DiagnosticActivity extends Activity {
                 }
                 DiagnosticActivity activity = DiagnosticActivity.this;
                 NativeLiveNotifications.State liveState = NativeLiveNotifications.inspect(activity);
+                NativeLiveNotifications.State recoveryState = NativeLiveNotifications.inspect(activity, WatchLiveNotifier.ID);
                 if (shownTab != currentTab || s.revision != shownRevision || !s.state.equals(shownState)
                         || s.autoReconnect != shownAuto || s.inbound != shownIn || s.outbound != shownOut
                         || s.allowBoth != shownAllowBoth || s.inboundOnly != shownInOnly || s.outboundOnly != shownOutOnly
+                        || s.watchLive != shownWatchLive
                         || NativeLiveNotifications.hasActive(activity, PROBE_ID) != shownProbeActive
                         || liveState.active != shownLiveActive || liveState.promoted != shownLivePromoted
+                        || recoveryState.active != shownRecoveryActive
+                        || recoveryState.promoted != shownRecoveryPromoted
+                        || WatchLiveNotifier.isCurrentSessionDismissed(activity) != shownRecoveryDismissed
                         || NativeLiveNotifications.canPostPromoted(activity) != shownCanPromote
                         || NativeLiveNotifications.isPlatformCapable() != shownPlatformCapable) {
                     renderCurrent(true);
@@ -356,10 +362,15 @@ public final class DiagnosticActivity extends Activity {
         shownAllowBoth = s.allowBoth;
         shownInOnly = s.inboundOnly;
         shownOutOnly = s.outboundOnly;
+        shownWatchLive = s.watchLive;
         NativeLiveNotifications.State liveState = NativeLiveNotifications.inspect(this);
+        NativeLiveNotifications.State recoveryState = NativeLiveNotifications.inspect(this, WatchLiveNotifier.ID);
         shownProbeActive = NativeLiveNotifications.hasActive(this, PROBE_ID);
         shownLiveActive = liveState.active;
         shownLivePromoted = liveState.promoted;
+        shownRecoveryActive = recoveryState.active;
+        shownRecoveryPromoted = recoveryState.promoted;
+        shownRecoveryDismissed = WatchLiveNotifier.isCurrentSessionDismissed(this);
         shownCanPromote = NativeLiveNotifications.canPostPromoted(this);
         shownPlatformCapable = NativeLiveNotifications.isPlatformCapable();
 
@@ -613,6 +624,9 @@ public final class DiagnosticActivity extends Activity {
         addLabel("原生实时通知 · LIVE UPDATES");
         content.addView(liveNotificationCard());
         addSpace(20);
+        addLabel("自动恢复实况 · APPLE WATCH");
+        content.addView(recoveryLiveCard(s));
+        addSpace(20);
         addLabel("普通通知对照");
         content.addView(ordinaryNotificationCard());
     }
@@ -730,6 +744,112 @@ public final class DiagnosticActivity extends Activity {
         TextView status = textView(state, 12, stateColor, false);
         status.setLineSpacing(0f, 1.2f);
         c.addView(status, margins(2, 10, 2, 10));
+        return c;
+    }
+
+    /**
+     * Opt-in automatic live update driven only by the real WatchGuard report path. This card
+     * never requests a disconnect for demonstration; while the watch is connected it stays on
+     * standby and does not occupy the system capsule.
+     */
+    private LinearLayout recoveryLiveCard(Snapshot s) {
+        LinearLayout c = card();
+        boolean supported = NativeLiveNotifications.isPlatformCapable();
+        boolean allowed = NativeLiveNotifications.canPostPromoted(this);
+        NativeLiveNotifications.State live = NativeLiveNotifications.inspect(this, WatchLiveNotifier.ID);
+        boolean exhausted = "DISCONNECTED".equals(s.state) && s.attempts >= WatchGuard.MAX_ATTEMPTS;
+        boolean pairingRejected = s.reason != null && s.reason.startsWith("pairing_rejected");
+
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = textView("Apple Watch 恢复实况", 17, text, true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String badgeText;
+        int badgeColor;
+        int badgeBack;
+        if (!supported) {
+            badgeText = "系统接口不可用";
+            badgeColor = orange; badgeBack = orangeSoft;
+        } else if (!s.watchLive) {
+            badgeText = "默认关闭";
+            badgeColor = sub; badgeBack = divider;
+        } else if (!allowed) {
+            badgeText = "系统未允许提升";
+            badgeColor = orange; badgeBack = orangeSoft;
+        } else if (live.active && live.promoted) {
+            badgeText = "正在系统提升";
+            badgeColor = green; badgeBack = greenSoft;
+        } else if (live.active) {
+            badgeText = "已发布 · 待提升";
+            badgeColor = orange; badgeBack = orangeSoft;
+        } else if ("CONNECTED".equals(s.state)) {
+            badgeText = "已开启 · 待命";
+            badgeColor = green; badgeBack = greenSoft;
+        } else {
+            badgeText = "已开启 · 当前不发布";
+            badgeColor = orange; badgeBack = orangeSoft;
+        }
+        TextView badge = textView(badgeText, 11, badgeColor, true);
+        badge.setPadding(dp(9), dp(5), dp(9), dp(5));
+        badge.setBackground(rounded(badgeBack, 15));
+        heading.addView(badge);
+        c.addView(heading, margins(1, 9, 1, 0));
+
+        TextView body = textView(
+                "这是真正的自动场景，不再是手动探测：开启后只有 Apple Watch 先前已连接、现在真实进入断连等待或自动重连时，才会向系统请求一条原生实时通知，流体云短文本为「恢复中」。已连接、待机、普通通知都不会发布。",
+                13, sub, false);
+        body.setLineSpacing(0f, 1.22f);
+        c.addView(body, margins(1, 10, 1, 4));
+        createSwitchRow(c, "自动恢复时显示原生实况",
+                "默认关闭。内容只来自 OPPO 健康报告的真实守护状态；不含手表标识、蓝牙地址、节点或通知正文。",
+                s.watchLive, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    setWatchLiveEnabled(checked);
+                    renderCurrent(true);
+                });
+        if (live.active) {
+            addDivider(c);
+            addInfoRow(c, "恢复实况", live.promoted ? "FLAG_PROMOTED_ONGOING 已置位" : "已发布 · 尚未标记提升",
+                    live.promoted ? green : orange);
+        }
+
+        String state;
+        int stateColor = sub;
+        if (!supported) {
+            state = "当前系统不支持 promoted ongoing，自动恢复实况不可用。";
+        } else if (!s.watchLive) {
+            state = "尚未开启。开关保存在本机，不会在待机时申请或显示胶囊；你也可以随时关闭，关闭会立即撤回正在显示的恢复实况。";
+        } else if (!s.autoReconnect) {
+            state = "自动重连已关闭，因此不会发布恢复实况。重新开启自动重连后，下一段真实恢复才会显示。";
+            stateColor = orange;
+        } else if (pairingRejected) {
+            state = "OPPO 回报配对异常，守护没有继续自动重试；这不属于进行中的恢复，不会发布实况。";
+            stateColor = orange;
+        } else if (exhausted) {
+            state = "本轮自动重试已用尽，不再是进行中的活动，恢复实况已撤回；下次真实重新连接后才会重新评估。";
+            stateColor = orange;
+        } else if (!allowed) {
+            state = "开关已开启，但系统尚未允许汐渡请求提升；打开上方系统实时活动设置并允许后才会显示。";
+            stateColor = orange;
+        } else if ("CONNECTED".equals(s.state)) {
+            state = "开关已开启，Apple Watch 当前已连接：实况保持待命，不占用流体云。真实断线并进入自动恢复时才会出现「恢复中」。";
+            stateColor = green;
+        } else if (live.active) {
+            state = live.promoted
+                    ? "真实恢复正在进行，系统已提升这条通知。连接成功、关闭自动重连或本开关、或本轮重试耗尽时会立即撤回。"
+                    : "真实恢复正在进行，通知已发出但暂时未读到提升标志；系统可能仍在处理或未允许呈现。";
+            stateColor = live.promoted ? green : orange;
+        } else if (WatchLiveNotifier.isCurrentSessionDismissed(this)) {
+            state = "这一轮恢复的实况已被你划掉或移出，本轮不会反复弹出；等恢复结束后的下一次真实断连再提示。";
+            stateColor = orange;
+        } else {
+            state = "开关已开启，等待真实恢复状态上报；当前没有活跃的自动恢复实况。";
+            stateColor = orange;
+        }
+        TextView status = textView(state, 12, stateColor, false);
+        status.setLineSpacing(0f, 1.2f);
+        c.addView(status, margins(2, 8, 2, 10));
         return c;
     }
 
@@ -1050,11 +1170,28 @@ public final class DiagnosticActivity extends Activity {
         addSpace(20);
         LinearLayout about = card();
         about.addView(textView("关于汐渡 Tidecross", 16, text, true), margins(0, 9, 0, 0));
-        TextView body = textView("汐渡（原 OPLink-Bridge）是独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n界面采用自主绘制的汐光玻璃：硬件模糊与环境光由 Android 平台图形能力完成，不调用 OPPO 非公开的 SystemUI / UXDesign 类。流体云方面，OPPO 私有泛在服务 SDK 仍需商务准入；Android 16+ 的公共 Live Updates 是另一条路径，本版已加入用户主动触发的原生实时通知探测，见通知页说明。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
+        TextView body = textView("汐渡（原 OPLink-Bridge）是独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n界面采用自主绘制的汐光玻璃：硬件模糊与环境光由 Android 平台图形能力完成，不调用 OPPO 非公开的 SystemUI / UXDesign 类。流体云方面，OPPO 私有泛在服务 SDK 仍需商务准入；Android 16+ 的公共 Live Updates 是另一条路径，本版已加入用户主动探测与真实 Apple Watch 恢复时自动发布的开关，见通知页说明。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
         body.setLineSpacing(0f, 1.25f);
         about.addView(body, margins(0, 10, 0, 0));
         about.setPadding(dp(18), dp(9), dp(18), dp(17));
         content.addView(about);
+
+        addSpace(20);
+        addLabel("v1.0.0 仍未完成");
+        LinearLayout gaps = card();
+        gaps.addView(textView("不把路线图写成已支持", 16, text, true), margins(0, 9, 0, 0));
+        TextView gapText = textView(
+                "• 完整通知内容历史：未实现；当前只保存元数据，不保存标题或正文。\n"
+                        + "• 自定义图标包：未实现；iPhone 通知图标仍由 OPPO 原生映射。\n"
+                        + "• 原生白名单整表替换：未实现；仅有按应用的实验性强制放行名单。\n"
+                        + "• 双向并行：仅验证受控普通通知与当前版本；富媒体、来电、回复、全应用与更多版本未覆盖。\n"
+                        + "• 小米专属通话录音、短信、拨号器、折叠屏：不适用于本机 ColorOS，不伪装支持。\n"
+                        + "• 更多机型/主题/外屏、锁屏与 AOD、长期稳定回归：未完成。\n\n"
+                        + "完整清单、边界与推荐顺序见公开仓库 ROADMAP.md；这些未完成项不会被写成已支持，也不以 v1.0.0 名义发布。",
+                13, sub, false);
+        gapText.setLineSpacing(0f, 1.25f);
+        gaps.addView(gapText, margins(0, 10, 0, 12));
+        content.addView(gaps);
 
         TextView foot = textView("汐渡 Tidecross · 本地界面，无网络权限\n历史只保存元数据，不保存通知正文。", 12, sub, false);
         foot.setGravity(Gravity.CENTER);
@@ -1254,6 +1391,10 @@ public final class DiagnosticActivity extends Activity {
         }
     }
 
+    private void setWatchLiveEnabled(boolean enabled) {
+        setFlag("set_watch_live_enabled", enabled);
+    }
+
     private void setAppRule(String direction, String key, boolean allowed) {
         try {
             Bundle request = new Bundle();
@@ -1429,7 +1570,7 @@ public final class DiagnosticActivity extends Activity {
         String reason = "";
         long stateChangedAt, lastConnectedAt, updatedAt, retryDispatched;
         int attempts;
-        boolean autoReconnect = true, inbound, outbound;
+        boolean autoReconnect = true, inbound, outbound, watchLive;
         boolean allowBoth, inboundOnly, outboundOnly;
         Set<String> inboundAllow = new HashSet<>(), outboundAllow = new HashSet<>();
         long totalRetries, totalInboundAllowed, totalOutboundAllowed, totalInboundForced, totalOutboundForced, totalRecoveries, totalDisconnects;
@@ -1446,6 +1587,7 @@ public final class DiagnosticActivity extends Activity {
             s.retryDispatched = b.getLong("retry_dispatched", 0L);
             s.attempts = b.getInt("attempts", 0);
             s.autoReconnect = b.getBoolean("auto_reconnect", true);
+            s.watchLive = b.getBoolean("watch_live_enabled", false);
             s.inbound = b.getBoolean("notification_unlock", false);
             s.outbound = b.getBoolean("outbound_unlock", false);
             s.allowBoth = b.getBoolean("allow_bidirectional", false);

@@ -2,7 +2,7 @@
 
 原名 **OPLink-Bridge**。面向 ColorOS 17 / Android 17 的独立 LSPosed 实验应用，包名仍为 `org.oppobridge.diagnostic`：守护 OPPO 健康与 Apple Watch 的连接，对 OPPO 互联的 iPhone 通知本地判断做可控放行，并用自主绘制的「汐光玻璃」界面管理状态、名单与历史。
 
-> **当前状态：v0.9.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。本版在真机上打通了 **Android 原生 Live Updates → ColorOS 17 流体云胶囊** 的公共 API 路线；仍然只用于测试，只有完成后续真实场景绑定与回归后才使用 `v1.0.0`。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
+> **当前状态：v0.10.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。v0.9 打通了 **Android 原生 Live Updates → ColorOS 17 流体云**；v0.10 把这条通道接入真实 Apple Watch 自动恢复状态，默认关闭、由用户显式开启。本版在真机上观察到真实断连时自动发布 8803 并被系统置为 `PROMOTED_ONGOING`，恢复后自动撤回。仍然只用于测试，只有完成后续功能与回归后才使用 `v1.0.0`。完整进度见 [`ROADMAP.md`](ROADMAP.md)。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
 
 ## 当前能力
 
@@ -15,9 +15,20 @@
 | 按应用强制名单、受控双向并行 | v0.7 逻辑 | 空名单不误放行，勾选后只放行目标；双向同时开启时受控样本无回环 |
 | 汐渡 / Tidecross 品牌与汐光玻璃 | v0.8 平台图形，无 OPPO 非公开 API | 真机浅色 / 深色外观、启动图标、悬浮底栏与滚动实时磨砂 |
 | Android 原生实时通知 | Android 16 QPR1+/17 的公共 Live Updates API；无 OPPO 私有 SDK | **v0.9 真机已验证**：用户点按的 60 秒探测被系统设为 `PROMOTED_ONGOING`，退到后台后 ColorOS 状态栏出现「汐渡图标 + 探测中」流体云胶囊 |
+| 自动恢复实况（真实 Apple Watch） | 仅真实守护上报；v0.10 默认关闭的用户开关 | 已自然断连触发：实际 8803 通知 `channel=tidecross_watch_recovery`、`flags=ONGOING_EVENT / ONLY_ALERT_ONCE / PROMOTED_ONGOING`，恢复 CONNECTED 后自动撤回；已连接时不发布/不占用胶囊 |
 | 普通通知对照 | Android 标准状态通知 | 与实时通知同一应用、同一用户；仅 `ONLY_ALERT_ONCE` / `AUTO_CANCEL`，不请求提升、无胶囊；用于排除「只是普通通知加样式」的误判 |
 
 实测环境：ColorOS `17.0.2.301(CN01)`、Android 17、OPPO 健康 `6.13.3_cca23a1_261221`、OPPO 互联 `17.25.6`、LSPosed 2.2.3。其他版本可能改变私有方法签名或界面资格策略，需要重新核对；Hook miss 会安全跳过，不会假装成功。
+
+## v0.10 真实 Apple Watch 恢复实况（opt-in）
+
+- **目标与默认值**：把 v0.9 的手动能力探测接到真实守护状态。开关「自动恢复时显示原生实况」**默认关闭**，由用户主动开启；保存在本应用私有配置中。已连接、待机、普通通知不会发实时通知。未为演示制造假断连，也没有修改 WatchGuard/Linker 的布尔判断逻辑。
+- **触发条件（纯策略 `RecoveryLivePolicy`）**：仅在先前已连接（`last_connected_at>0`）、自动重连仍开、状态为 `DISCONNECTED` 且未耗尽 8 次重试或 `CONNECTING` 进行中时；初始配对、UNKNOWN、用户关闭自动重连、配对拒绝、重试耗尽均不发布。若真实恢复期间用户关掉本开关或自动重连，立即撤回；恢复 `CONNECTED` 时清除本轮并撤回。
+- **通知**：新增应用进程内 `WatchLiveNotifier`（不是服务、不常驻）。ID 8803、channel `tidecross_watch_recovery`（IMPORTANCE_LOW）；同样是原生 `ProgressStyle` 不确定进度 + 汐渡追踪图标 + `setRequestPromotedOngoing(true)`、`ongoing=true`、`category=progress`；`shortCriticalText=恢复中`，正文仅来自真实状态与次数（如「等待 OPPO 原生重连 · 已尝试 x / 8 次」或「OPPO 原生重连进行中」），不含手表标识、节点、蓝牙地址、通知正文。每次真实 `report_state` 心跳最多约每 10 秒续期一次，45 秒无心跳时由系统超时清除，避免进程死后残留。
+- **尊重划掉**：使用非导出的 `WatchLiveDismissReceiver`（deleteIntent）记录当前恢复会话。用户划掉/移出实时实况后，同一轮真实恢复不重复弹出；需要恢复结束、用户重新开关或下一次真实断连才开启新会话。应用自己的取消会先清会话 ID，故不会被误判成用户划掉。
+- **真机自然事件证据**：设备时钟 18:01:51 一次**自然发生**的断连被 OPPO 健康回调上报为 `DISCONNECTED / peer_disconnected:errorCode=258`，当时 `watch_live_enabled=true, attempts=0`；只读观察读到 `watch_live_session=1` 且 `cmd notification list` 出现汐渡 ID **8803**。18:01:55 回到 `CONNECTED`，会话清零、ID 8803 已不在活跃列表。系统归档的实际记录为 `pkg=org.oppobridge.diagnostic id=8803 channel=tidecross_watch_recovery flags=ONGOING_EVENT|ONLY_ALERT_ONCE|PROMOTED_ONGOING category=progress`。随后 18:03:53 又发生一次自然断连，OPPO 未自行恢复，真实守护依次进入重试 1…5（18:03:58、18:04:57、18:06:11、18:07:56、18:10:40；期间多次 `DISCONNECTED` 失败）。到 18:12:48 观察仍为 `DISCONNECTED attempts=5`、同一 `watch_live_session=2`、`dismissed=0`，8803 持续活跃并随真实心跳续期。应用退到桌面后的真实截图可见顶部居中黑色胶囊「汐渡波浪图标 + 恢复中」；通知栏真实卡片显示「Apple Watch 正在恢复连接 / OPPO 原生重连进行中 · 已尝试 4 / 8 次 / 汐渡 · Apple Watch 守护」，`cmd notification get` 的独立系统记录为 `PROMOTED_ONGOING`、`category=progress`、`importance=2`、`timeout=PT45S`、`android.template=Notification$ProgressStyle`、`android.shortCriticalText=恢复中`。这是由真实守护回调驱动的原生实况，不是手动探测，也不是合成图。
+- **与手动探测隔离**：通知页继续保留 v0.9 的 60 秒手动探测（ID 8802）和普通通知对照（ID 8801）；自动恢复使用独立 ID 8803。开启自动开关但已连接时，观察期间 0 个 8803 活跃、会话为空；真实断连才出现，恢复后消失。真实断连没有人为制造：用户设备期间自然发生的 `DISCONNECTED` 是触发源。
+- **验证范围**：两次真实断连覆盖了快速自恢复的自动发布/撤回，以及长时多轮 `CONNECTING↔DISCONNECTED` 期间的正文更新、持续显示与心跳续期。仍未观察到的路径：用户主动划掉后的同轮抑制、真正耗尽 8 次的最终撤回、锁屏/AOD、进程被杀/冻结与其他机型，不把未触发部分写成已实测；自动实况的最终观察状态详见交付报告。
 
 ## v0.9 原生 Live Updates：流体云路线更正与实测
 
@@ -92,13 +103,13 @@ $env:ANDROID_HOME = 'C:\path\to\android-sdk'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-产物为 `app/dist/Tidecross-v0.9.0-alpha.apk`。构建仍只需要 JDK 17、Android SDK Platform 34 与 Build-Tools 34.0.0；API 36.1/37 的 Live Updates 方法由运行时反射调用并有版本门控，不需要下载新平台才能编译。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
+产物为 `app/dist/Tidecross-v0.10.0-alpha.apk`。构建仍只需要 JDK 17、Android SDK Platform 34 与 Build-Tools 34.0.0；API 36.1/37 的 Live Updates 方法由运行时反射调用并有版本门控，不需要下载新平台才能编译。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
 
 ## 已知边界
 
 - 通知实验只改变 OPPO 本机布尔判断，不改变媒体/进度/摘要/未接来电等原生过滤，不保证 iPhone 未发 ANCS、连接中断或云端拒绝时能展示；不做完整通知正文历史、自定义图标包、原生白名单整表替换。
 - 未实现或声称支持 MiLink Bridge 的 HFP 录音/续接、短信、拨号器、折叠屏等小米专属能力。
-- v0.9 已验证 Android 公共 Live Updates 可被本机 ColorOS 17 呈现为流体云，但当前只实现用户点按的 60 秒探测；尚未把真实 Apple Watch 恢复状态、通知解析或长期后台任务接到这条通道。OPPO 私有 Seedling 服务的商务接入、模板下发仍未取得；其他 ColorOS 版本、主题、锁屏/AOD、冷启动/进程被杀以及低端机型的表现均未覆盖。
+- v0.9 已验证 Android 公共 Live Updates 可被本机 ColorOS 17 呈现为流体云；v0.10 已将真实 Apple Watch 断连等待/自动重连状态接入为 opt-in 实况。仍只验证了本机快速断连恢复窗口；长时 `CONNECTING` 多轮、多次心跳、划掉后的用户路径、锁屏/AOD、其他 ColorOS 版本、冷启动/进程被杀和低端机型未覆盖。OPPO 私有 Seedling 服务的商务接入、模板下发仍未取得。完整通知内容历史、自定义图标包、原生白名单整表替换、小米独占功能和其他 v1.0 缺口见 [`ROADMAP.md`](ROADMAP.md)，这些没有一项在本版被冒充支持。
 - 汐光玻璃为自绘材质；底栏模糊是应用内实时采样重绘，不是 OPPO 私有的玻璃 API，也未对所有主题、动态壁纸、旋转与外屏做回归。
 - 仅针对上述实际版本完成验证；未做安全性认证。Root、LSPosed 与实验 Hook 存在系统稳定性风险，请先备份并仅在备用环境尝试。
 

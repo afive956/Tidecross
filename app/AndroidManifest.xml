@@ -25,5 +25,8 @@
             android:authorities="org.oppobridge.watchbridge.bridge"
             android:exported="true"
             android:grantUriPermissions="false" />
+        <receiver
+            android:name=".WatchLiveDismissReceiver"
+            android:exported="false" />
     </application>
 </manifest>

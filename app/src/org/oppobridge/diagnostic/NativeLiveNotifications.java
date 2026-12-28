@@ -125,6 +125,10 @@ final class NativeLiveNotifications {
     }
 
     static State inspect(Context context) {
+        return inspect(context, ID);
+    }
+
+    static State inspect(Context context, int id) {
         State state = new State();
         try {
             NotificationManager nm = context.getSystemService(NotificationManager.class);
@@ -132,7 +136,7 @@ final class NativeLiveNotifications {
             StatusBarNotification[] active = nm.getActiveNotifications();
             if (active == null) return state;
             for (StatusBarNotification item : active) {
-                if (item.getId() != ID || !context.getPackageName().equals(item.getPackageName())) continue;
+                if (item.getId() != id || !context.getPackageName().equals(item.getPackageName())) continue;
                 state.active = true;
                 Notification n = item.getNotification();
                 if (n == null) break;
