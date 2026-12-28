@@ -47,13 +47,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ## 支持作者
 
 - GitHub：<https://github.com/afive956/Tidecross>
-- 应用内：**设置 → 支持与链接 → 打赏作者**，可查看微信与支付宝收款码：
-
-![微信赞赏](app/res/drawable/donate_wechat.jpg)
-
-![支付宝赞赏](app/res/drawable/donate_alipay.jpg)
-
-请核对收款方，量力而行。感谢支持汐渡的独立开发。
+- 如果愿意支持独立开发，可在应用内「设置 → 支持与链接」查看支持作者入口。
 
 ## 许可与声明
 
