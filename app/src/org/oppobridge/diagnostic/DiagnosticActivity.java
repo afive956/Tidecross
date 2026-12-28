@@ -58,13 +58,14 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.10.0-alpha";
-    private static final int BUILD_NUMBER = 17;
+    private static final String VERSION_LABEL = "v0.11.0-alpha";
+    private static final int BUILD_NUMBER = 18;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
     private static final int PROBE_ID = 8801;
     private static final int REQUEST_NOTIFY = 801;
+    private static final int REQUEST_PHONE_STATE = 802;
     private static final int REQUEST_NONE = 0;
     private static final int REQUEST_PROBE = 1;
     private static final int REQUEST_LIVE = 2;
@@ -92,6 +93,8 @@ public final class DiagnosticActivity extends Activity {
     private String liveError = "";
     private boolean shownProbeActive, shownLiveActive, shownLivePromoted, shownCanPromote, shownPlatformCapable;
     private boolean shownWatchLive, shownRecoveryActive, shownRecoveryPromoted, shownRecoveryDismissed;
+    private OppoCallingCapabilities.Result callCapabilities;
+    private boolean callCapabilitiesChecked;
     private boolean platformBackdropBlur;
     private TideVisuals.Backdrop backdropView;
     private TideVisuals.GlassDrawable dockGlass;
@@ -408,7 +411,7 @@ public final class DiagnosticActivity extends Activity {
             case 0: subline = "Apple Watch 与跨设备通知中心"; break;
             case 1: subline = "Apple Watch 连接守护"; break;
             case 2: subline = "iPhone 与 OPPO 通知桥接"; break;
-            default: subline = "数据、模块信息与说明"; break;
+            default: subline = "通信共享说明、数据与模块信息"; break;
         }
         TextView subtitle = textView(subline, 13, sub, false);
         titles.addView(subtitle, margins(1, 6, 0, 0));
@@ -1111,6 +1114,8 @@ public final class DiagnosticActivity extends Activity {
     // ------------------------------------------------------------------ settings
 
     private void buildSettings(Snapshot s) {
+        buildCallingSection();
+
         addLabel("数据与历史");
         LinearLayout data = card();
         addInfoRow(data, "事件记录", s.events.length() + " / 120 条", text);
@@ -1185,7 +1190,10 @@ public final class DiagnosticActivity extends Activity {
                         + "• 自定义图标包：未实现；iPhone 通知图标仍由 OPPO 原生映射。\n"
                         + "• 原生白名单整表替换：未实现；仅有按应用的实验性强制放行名单。\n"
                         + "• 双向并行：仅验证受控普通通知与当前版本；富媒体、来电、回复、全应用与更多版本未覆盖。\n"
-                        + "• 小米专属通话录音、短信、拨号器、折叠屏：不适用于本机 ColorOS，不伪装支持。\n"
+                        + "• iPhone 短信双向流转、iPhone 来电在 OPPO 接听：OPPO 互联原生已支持，汐渡不重复实现。\n"
+                        + "• OPPO 手机来电流转到 iPhone：当前实际不可用；没有 iPhone 端服务配合，汐渡无法单独补上。\n"
+                        + "• 通话录音与主动用 iPhone 线路外呼：尚未实现；本版只做只读线路检查，不会自动录音。\n"
+                        + "• 折叠屏内屏互通：本机为非折叠设备，暂无法验证。\n"
                         + "• 更多机型/主题/外屏、锁屏与 AOD、长期稳定回归：未完成。\n\n"
                         + "完整清单、边界与推荐顺序见公开仓库 ROADMAP.md；这些未完成项不会被写成已支持，也不以 v1.0.0 名义发布。",
                 13, sub, false);
@@ -1211,6 +1219,124 @@ public final class DiagnosticActivity extends Activity {
                     }
                     renderCurrent(true);
                 }).show();
+    }
+
+    // ------------------------------------------------------------------ OPPO/iPhone calling
+
+    /**
+     * Show what OPPO already does natively and probe, without dialing, whether a call-capable
+     * iPhone/HFP account is exposed. No subscriber data or call log is read or displayed.
+     */
+    private void buildCallingSection() {
+        addLabel("iPhone 通信与通话");
+        LinearLayout card = card();
+        card.addView(textView("OPPO 原生优先", 16, text, true), margins(0, 9, 0, 0));
+        String linker = OppoCallingCapabilities.linkerVersion(this);
+        TextView summary = textView(
+                (linker.isEmpty() ? "未检测到 OPPO 互联" : "OPPO 互联 " + linker) + "\n"
+                        + "短信双向流转和 iPhone 来电在 OPPO 接听由 OPPO 原生提供，汐渡不重复实现。\n\n"
+                        + "下面只检查是否存在可由第三方调用的 iPhone 外呼账户；不会拨号、改线路或录音。",
+                13, sub, false);
+        summary.setLineSpacing(0f, 1.22f);
+        card.addView(summary, margins(0, 8, 0, 0));
+
+        TextView result = textView(callCapabilitySummary(), 13, text, false);
+        result.setLineSpacing(0f, 1.2f);
+        result.setPadding(dp(13), dp(12), dp(13), dp(12));
+        result.setBackground(rounded(surfaceAlt, 14));
+        card.addView(result, margins(0, 13, 0, 0));
+
+        TextView protectedNote = textView(
+                "iPhone 连接与通信共享设置页受 ColorOS 签名权限保护，汐渡无法直接打开；请从系统设置进入 OPPO 互联。",
+                12, sub, false);
+        protectedNote.setLineSpacing(0f, 1.2f);
+        card.addView(protectedNote, margins(0, 10, 0, 0));
+
+        Button check = new Button(this);
+        check.setText(callCapabilitiesChecked ? "重新检查通话线路" : "只读检查通话线路");
+        check.setTextSize(14);
+        check.setTextColor(accent);
+        check.setAllCaps(false);
+        check.setBackground(rounded(accentSoft, 16));
+        check.setOnClickListener(v -> requestCallingCapabilityCheck());
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        checkLp.topMargin = dp(13);
+        card.addView(check, checkLp);
+
+        LinearLayout links = new LinearLayout(this);
+        links.setOrientation(LinearLayout.HORIZONTAL);
+        Button systemSettings = new Button(this);
+        systemSettings.setText("系统设置");
+        systemSettings.setTextSize(13);
+        systemSettings.setTextColor(text);
+        systemSettings.setAllCaps(false);
+        systemSettings.setBackground(rounded(surfaceAlt, 15));
+        systemSettings.setOnClickListener(v -> openSystemSettings());
+        Button dialer = new Button(this);
+        dialer.setText("打开 OPPO 电话");
+        dialer.setTextSize(13);
+        dialer.setTextColor(text);
+        dialer.setAllCaps(false);
+        dialer.setBackground(rounded(surfaceAlt, 15));
+        dialer.setOnClickListener(v -> openOppoDialerWithoutCall());
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        left.topMargin = dp(9);
+        left.rightMargin = dp(4);
+        links.addView(systemSettings, left);
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        right.topMargin = dp(9);
+        right.leftMargin = dp(4);
+        links.addView(dialer, right);
+        card.addView(links);
+        content.addView(card);
+        addSpace(20);
+    }
+
+    private String callCapabilitySummary() {
+        if (!callCapabilitiesChecked || callCapabilities == null) {
+            return "尚未检查。只读检查需要一次性授予「电话状态」权限；不读取短信、联系人、电话号码或通话记录，不发起通话。";
+        }
+        OppoCallingCapabilities.Result r = callCapabilities;
+        if (!r.permissionGranted || "permission".equals(r.error)) {
+            return "未授予「电话状态」权限，尚未检查。汐渡没有改动任何线路或设置。";
+        }
+        if (!r.error.isEmpty() || !r.telecomAvailable) {
+            return "检查失败（" + (r.error.isEmpty() ? "telecom unavailable" : r.error)
+                    + "）。未改动任何线路或设置。";
+        }
+        String accountLine = "公共 API 列出的呼叫账户 " + r.callCapableAccounts + " 个";
+        String hfpLine = r.hfpOutgoing
+                ? "发现具备外呼能力的 iPhone HFP 账户。"
+                : "未发现具备外呼能力的 iPhone HFP 账户；不显示不可用的拨号按钮。";
+        return accountLine + "\n" + hfpLine
+                + "\nOPPO 原生接听 iPhone 来电不受此账户外呼能力限制。"
+                + "\n通话录音：本版不自动录音；请先在 OPPO 电话应用确认原生录音是否覆盖 iPhone 来电。";
+    }
+
+    private void requestCallingCapabilityCheck() {
+        if (!OppoCallingCapabilities.hasPhoneStatePermission(this)) {
+            requestPermissions(new String[]{Manifest.permission.READ_PHONE_STATE}, REQUEST_PHONE_STATE);
+            return;
+        }
+        callCapabilities = OppoCallingCapabilities.inspect(this);
+        callCapabilitiesChecked = true;
+        renderCurrent(true);
+    }
+
+    private void openSystemSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS));
+        } catch (Throwable ignored) {
+            android.widget.Toast.makeText(this, "无法打开系统设置", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openOppoDialerWithoutCall() {
+        try {
+            startActivity(new Intent(Intent.ACTION_DIAL));
+        } catch (Throwable ignored) {
+            android.widget.Toast.makeText(this, "无法打开 OPPO 电话", android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     // ------------------------------------------------------------------ hero + nav
@@ -1517,6 +1643,12 @@ public final class DiagnosticActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_PHONE_STATE) {
+            callCapabilities = OppoCallingCapabilities.inspect(this);
+            callCapabilitiesChecked = true;
+            renderCurrent(true);
+            return;
+        }
         if (requestCode != REQUEST_NOTIFY || pendingNotifyRequest == REQUEST_NONE) return;
         int target = pendingNotifyRequest;
         pendingNotifyRequest = REQUEST_NONE;

@@ -2,7 +2,7 @@
 
 原名 **OPLink-Bridge**。面向 ColorOS 17 / Android 17 的独立 LSPosed 实验应用，包名仍为 `org.oppobridge.diagnostic`：守护 OPPO 健康与 Apple Watch 的连接，对 OPPO 互联的 iPhone 通知本地判断做可控放行，并用自主绘制的「汐光玻璃」界面管理状态、名单与历史。
 
-> **当前状态：v0.10.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。v0.9 打通了 **Android 原生 Live Updates → ColorOS 17 流体云**；v0.10 把这条通道接入真实 Apple Watch 自动恢复状态，默认关闭、由用户显式开启。本版在真机上观察到真实断连时自动发布 8803 并被系统置为 `PROMOTED_ONGOING`，恢复后自动撤回。仍然只用于测试，只有完成后续功能与回归后才使用 `v1.0.0`。完整进度见 [`ROADMAP.md`](ROADMAP.md)。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
+> **当前状态：v0.11.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。v0.9 打通了 **Android 原生 Live Updates → ColorOS 17 流体云**；v0.10 接入真实 Apple Watch 自动恢复状态；v0.11 增加 OPPO 原生通信共享说明与只读通话线路检查，不冒充可用的 iPhone 外呼或自动录音。仍然只用于测试，只有完成后续功能与回归后才使用 `v1.0.0`。完整进度见 [`ROADMAP.md`](ROADMAP.md)。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
 
 ## 当前能力
 
@@ -17,8 +17,17 @@
 | Android 原生实时通知 | Android 16 QPR1+/17 的公共 Live Updates API；无 OPPO 私有 SDK | **v0.9 真机已验证**：用户点按的 60 秒探测被系统设为 `PROMOTED_ONGOING`，退到后台后 ColorOS 状态栏出现「汐渡图标 + 探测中」流体云胶囊 |
 | 自动恢复实况（真实 Apple Watch） | 仅真实守护上报；v0.10 默认关闭的用户开关 | 已自然断连触发：实际 8803 通知 `channel=tidecross_watch_recovery`、`flags=ONGOING_EVENT / ONLY_ALERT_ONCE / PROMOTED_ONGOING`，恢复 CONNECTED 后自动撤回；已连接时不发布/不占用胶囊 |
 | 普通通知对照 | Android 标准状态通知 | 与实时通知同一应用、同一用户；仅 `ONLY_ALERT_ONCE` / `AUTO_CANCEL`，不请求提升、无胶囊；用于排除「只是普通通知加样式」的误判 |
+| OPPO/iPhone 通话能力 | 可选的一次性 `READ_PHONE_STATE` 与 Android 公共 Telecom API；无拨号、无录音 | **v0.11 实测**：授权后只读列出 2 个呼叫账户，未发现具备 `CAPABILITY_CALL_PROVIDER` 的 iPhone HFP 外呼账户；没有显示不可用的线路选择/拨号按钮。测试后已撤销该权限 |
 
 实测环境：ColorOS `17.0.2.301(CN01)`、Android 17、OPPO 健康 `6.13.3_cca23a1_261221`、OPPO 互联 `17.25.6`、LSPosed 2.2.3。其他版本可能改变私有方法签名或界面资格策略，需要重新核对；Hook miss 会安全跳过，不会假装成功。
+
+## v0.11 OPPO/iPhone 通话能力只读检查
+
+- **新增设置页卡片**：「iPhone 通信与通话」显示 OPPO 互联原生已提供的短信/来电能力，并提供一次性的只读线路检查。手机短信双向流转与 iPhone 来电在 OPPO 接听是 OPPO 原生能力，汐渡不重复实现；用户已确认 OPPO→iPhone 短信可用。
+- **权限与隐私**：只有用户点按「只读检查通话线路」时才请求 `READ_PHONE_STATE`，可拒绝且不影响守护、通知或流体云功能；代码只保留账户数量、SIM/HFP 账户识别与能力布尔值，不读取号码、联系人、通话记录或短信正文，不发起通话。测试所需授权在结束后已撤销。
+- **实测结论**：ColorOS 17 的蓝牙 `HeadsetClientService` 已连接，Telecom 中可见「来自 iPhone」的 HFP PhoneAccount，但其能力字段为空，没有 `CAPABILITY_CALL_PROVIDER`；应用只读检查列出 2 个可呼叫账户，未发现可外呼的 iPhone HFP 账户。因此本版不提供拨号线路选择器，也没有可用的 iPhone 外呼按钮。
+- **保护边界**：`IphoneLinkActivity`、`CommunicationSharingActivity` 等 OPPO 互联页面虽声明可解析，但受 Oplus 签名权限保护，普通第三方应用无法直接打开；界面只提供系统设置、OPPO 电话（仅打开拨号盘，不拨号）入口。
+- **未实现，不冒充**：主动用 iPhone 线路外呼、OPPO 手机来电流转到 iPhone、独立或自动通话录音、折叠屏内屏互通均不在本版支持范围内；详见 [`ROADMAP.md`](ROADMAP.md)。
 
 ## v0.10 真实 Apple Watch 恢复实况（opt-in）
 
@@ -88,7 +97,7 @@
 
 实测环境为已 Root（KernelSU/Magisk）且安装支持 libxposed API 101 的 LSPosed；项目实测 LSPosed 2.2.3 / API 102。**请勿为此项目硬重启手机；临时 Root 或模块环境的重启策略由使用者自行确认。**
 
-APK 声明 Android 13+ 的运行时权限 `POST_NOTIFICATIONS`（仅在用户点击通知实验按钮时请求），以及 `POST_PROMOTED_NOTIFICATIONS`（Android 16 QPR1+/17 的普通安装权限，用户仍可在 ColorOS 应用设置中开启或关闭「流体云显示实时活动」）。不申请网络、蓝牙、存储或 Root 权限，不含常驻前台服务。安装后 LSPosed 中启用应用（桌面名 **汐渡**），作用域为：
+APK 声明 Android 13+ 的运行时权限 `POST_NOTIFICATIONS`（仅在用户点击通知实验按钮时请求）、`READ_PHONE_STATE`（仅在用户点按只读通话线路检查时请求，可拒绝），以及 `POST_PROMOTED_NOTIFICATIONS`（Android 16 QPR1+/17 的普通安装权限，用户仍可在 ColorOS 应用设置中开启或关闭「流体云显示实时活动」）。不申请网络、蓝牙、存储、短信、通讯录或 Root 权限，不含常驻前台服务。安装后 LSPosed 中启用应用（桌面名 **汐渡**），作用域为：
 
 - `com.heytap.health`（OPPO 健康）
 - `com.oplus.linker`（OPPO 互联）
@@ -103,13 +112,13 @@ $env:ANDROID_HOME = 'C:\path\to\android-sdk'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-产物为 `app/dist/Tidecross-v0.10.0-alpha.apk`。构建仍只需要 JDK 17、Android SDK Platform 34 与 Build-Tools 34.0.0；API 36.1/37 的 Live Updates 方法由运行时反射调用并有版本门控，不需要下载新平台才能编译。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
+产物为 `app/dist/Tidecross-v0.11.0-alpha.apk`。构建仍只需要 JDK 17、Android SDK Platform 34 与 Build-Tools 34.0.0；API 36.1/37 的 Live Updates 方法由运行时反射调用并有版本门控，不需要下载新平台才能编译。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
 
 ## 已知边界
 
 - 通知实验只改变 OPPO 本机布尔判断，不改变媒体/进度/摘要/未接来电等原生过滤，不保证 iPhone 未发 ANCS、连接中断或云端拒绝时能展示；不做完整通知正文历史、自定义图标包、原生白名单整表替换。
-- 未实现或声称支持 MiLink Bridge 的 HFP 录音/续接、短信、拨号器、折叠屏等小米专属能力。
-- v0.9 已验证 Android 公共 Live Updates 可被本机 ColorOS 17 呈现为流体云；v0.10 已将真实 Apple Watch 断连等待/自动重连状态接入为 opt-in 实况。仍只验证了本机快速断连恢复窗口；长时 `CONNECTING` 多轮、多次心跳、划掉后的用户路径、锁屏/AOD、其他 ColorOS 版本、冷启动/进程被杀和低端机型未覆盖。OPPO 私有 Seedling 服务的商务接入、模板下发仍未取得。完整通知内容历史、自定义图标包、原生白名单整表替换、小米独占功能和其他 v1.0 缺口见 [`ROADMAP.md`](ROADMAP.md)，这些没有一项在本版被冒充支持。
+- OPPO 原生短信双向流转和 iPhone 来电在 OPPO 接听不属于汐渡新功能；OPPO→iPhone 来电流转在当前实测环境不可用，单靠 OPPO 侧模块无法让 iPhone 响铃。通话录音、主动 iPhone 外呼、折叠屏及完整通知正文历史均未实现，见 [`ROADMAP.md`](ROADMAP.md)。
+- v0.9 已验证 Android 公共 Live Updates 可被本机 ColorOS 17 呈现为流体云；v0.10 已将真实 Apple Watch 断连等待/自动重连状态接入为 opt-in 实况。v0.11 只增加只读通话能力检查，不改变守护与通知放行逻辑。完整通知内容历史、自定义图标包、原生白名单整表替换、通话录音与外呼、更多机型/主题/长期回归仍未完成，不冒充支持。
 - 汐光玻璃为自绘材质；底栏模糊是应用内实时采样重绘，不是 OPPO 私有的玻璃 API，也未对所有主题、动态壁纸、旋转与外屏做回归。
 - 仅针对上述实际版本完成验证；未做安全性认证。Root、LSPosed 与实验 Hook 存在系统稳定性风险，请先备份并仅在备用环境尝试。
 
