@@ -64,8 +64,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.2.8";
-    private static final int BUILD_NUMBER = 38;
+    private static final String VERSION_LABEL = "v1.2.9";
+    private static final int BUILD_NUMBER = 39;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String[] HOOK_PACKAGES = {

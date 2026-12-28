@@ -1,12 +1,14 @@
 # 汐渡 Tidecross
 
-**v1.2.8** · 面向 ColorOS 17 / Android 17 的独立 LSPosed 应用：守护 Apple Watch 连接，补充 iPhone → OPPO 通知的逐应用放行（OPPO → iPhone 通知完全使用 OPPO 互联官方设置），提供应用名称显示、外观主题、通知图标包、本地通知内容历史、iPhone 连接状态与无人值守自动重连、可选 Root 守护与进程守护，并可在 OPPO 原生号码标记的基础上自动挂断 iPhone 骚扰来电。
+**v1.2.9** · 面向 ColorOS 17 / Android 17 的独立 LSPosed 应用：守护 Apple Watch 连接，补充 iPhone → OPPO 通知的逐应用放行（OPPO → iPhone 通知完全使用 OPPO 互联官方设置），提供应用名称显示、外观主题、通知图标包、本地通知内容历史、iPhone 连接状态与无人值守自动重连、可选 Root 守护与进程守护，并可在 OPPO 原生号码标记的基础上自动挂断 iPhone 骚扰来电。
 
-[English](README.en.md) · [下载 v1.2.8](https://github.com/afive956/Tidecross/releases/tag/v1.2.8)
+[English](README.en.md) · [下载 v1.2.9](https://github.com/afive956/Tidecross/releases/tag/v1.2.9)
+
+> **升级提示**：v1.2.7 / v1.2.8 的应用内“安装更新”会提示“无法启动安装：installer unavailable”。请下载 v1.2.9 后先在系统文件管理器中手动安装一次；之后的应用内更新可正常启动安装。
 
 > 汐渡 Tidecross 与 OPPO、Apple、小米及 LSPosed 官方均无关联。本项目是独立实现，不包含或分发任何厂商的源码、APK 或资源；自有代码以 **GPL-3.0-only** 发布，详见 [`LICENSE`](LICENSE)。
 
-## v1.2.8 功能
+## v1.2.9 功能
 
 | 功能 | 说明 |
 |---|---|
@@ -62,11 +64,13 @@ LSPosed 作用域：
 
 ## 下载与校验
 
-v1.2.8 正式发布（2027-01-01）：`v1.2.8` / versionCode 38 / build 38，应用包名 **`io.github.afive956.tidecross`**（v1.2.6 及以前为 `org.oppobridge.diagnostic`，**不能覆盖升级**；v1.2.7 及以后可直接覆盖升级），targetSdk / compileSdk 37，minSdk 34，五项权限。
+v1.2.9 正式发布（2027-01-01）：`v1.2.9` / versionCode 39 / build 39，应用包名 **`io.github.afive956.tidecross`**（v1.2.6 及以前为 `org.oppobridge.diagnostic`，**不能覆盖升级**；v1.2.7 及以后可直接覆盖升级），targetSdk / compileSdk 37，minSdk 34，五项权限。本版仅修复应用内更新无法启动系统安装的问题，功能与 v1.2.8 相同。
 
-- Release 资产：`Tidecross-v1.2.8.apk`（672,871 字节）
-- 项目签名 APK SHA-256：`b731e94d3e0f1e8221c14c2eb2cc84fea9f4f592465bb1b8cf68a8ff1f64fb9f`（项目签名证书 `00aa76dd…`；含 Root 守护、iPhone 无人值守重连、连接记录、应用内更新与国内镜像、v2 UI、中/英双语、进程守护）
-- 公开源码独立构建使用仓库公开 `build.ps1` 的本地开发测试证书，不用于安装发布包；可复现构建后核对包名、versionCode 38 与五项权限。
+- Release 资产：`Tidecross-v1.2.9.apk`（672,871 字节）
+- 项目签名 APK SHA-256：`78c1388003b62ee1012826f040b245a44688160a5edbbe169c4a3811315f3e6b`（项目签名证书 `00aa76dd…`）
+- 从 v1.2.7 / v1.2.8 升级时，旧版自身的应用内安装入口会报错，请手动安装一次本版；之后可继续使用应用内更新。
+- 公开源码独立构建使用仓库公开 `build.ps1` 的本地开发测试证书，不用于安装发布包；可复现构建后核对包名、versionCode 39 与五项权限。
+- v1.2.8 历史记录：项目签名 APK 672,871 字节，SHA-256 `b731e94d3e0f1e8221c14c2eb2cc84fea9f4f592465bb1b8cf68a8ff1f64fb9f`
 - v1.2.7 历史记录：项目签名 `4e42fd8a86d409d526976ade8916c427b34f6cd85f71980a747f58bab96ee717`、公开树 `fcee35024ffa5e632c8d025d6b7093b68cc384d8b096817ed8598dff4ddd8389`（640,103 字节），见 PROJECT.md
 
 - Release 资产：`Tidecross-v1.2.6.apk`（631,911 字节）
@@ -108,9 +112,10 @@ v1.2.8 正式发布（2027-01-01）：`v1.2.8` / versionCode 38 / build 38，应
 6. **不要做**：不要把「强行停止」当作修复手段；不要清除 OPPO 健康或 OPPO 互联的数据；不需要为了保活反复重启手机。
 7. **连接记录与连接实况**：iPhone 连接记录由持久队列补投；Apple Watch 连接记录/实况仍有上报依赖，允许汐渡自启动/后台运行，不要在最近任务里一键清理或强行停止汐渡；强制停止还会影响 Root 守护的开机/更新恢复。自动挂断、自动重连与通知开关已由 Hook 直接读取，不依赖汐渡进程。
 
-## v1.2.8 验证状态与边界
+## v1.2.9 修复与验证范围
 
 - **已验证环境**：OPPO Find X10 Pro Max（PMX110），ColorOS `17.0.2.301(CN01)`，Android 17 / API 37，OPPO 健康 `6.13.4_39b2b02_261224`，OPPO 互联 `17.25.6`，LSPosed 2.2.3；电话相关核对基于 InCallUI `17.8.15`、NumberRecognition `17.20.0`、BlackListApp `17.35.0`。另有用户补充：朋友的 **OPPO Find X9 Ultra 已实装验证 v1.2.2**（系统版本与验证项细节未记录）；**v1.2.6 目前仅在 Find X10 Pro Max 上验证**。其他机型和版本未验证。
+- **v1.2.9 修复（2027-01-01）**：修复应用内更新无法获取系统安装服务的问题；版本、包名、签名与 SHA-256 校验保持不变。v1.2.7 / v1.2.8 需手动安装一次本版，之后的应用内更新可继续使用。
 - **v1.2.8 正式发布（2027-01-01）**：新增可选 Root 守护（root 脚本每 60 秒检查 OPPO 健康 / OPPO 互联进程与模块心跳，通话中延后，不重启手机、不切蓝牙、不清除数据）、iPhone 自动重连脱离 App 常驻（持久报告队列 + 异步 Provider 补投，持续退避至恢复或关闭）、iPhone 连接记录与首页自动重连开关细分。项目签名 APK 672,871 字节（证书 `00aa76dd…`），versionCode 38 / versionName 1.2.8。**Root 守护的进程被杀自动拉起、心跳超时强重启、BootReceiver / 重启后自动启动和 24 小时功耗仍未直接验证**；iPhone 真实断连重连与来电保护仍有前述环境边界。
 - **v1.2.7 正式发布（2026-12-31）**：包名改为 `io.github.afive956.tidecross`（versionCode 37 / versionName 1.2.7，项目签名不变）；新增 iPhone 断线自动重连（等 5 秒后调 OPPO 互联 `connectByDeviceId`，指数退避最多 8 次，默认开启，可在「iPhone」页关闭）；「通知」页升级为「iPhone」页，顶部合并 iPhone 连接守护卡片，首页保留连接状态。主机测试 **133/133 通过**（新增 9 项 iPhone 重连退避/上限单测）。真机（Find X10 Pro Max / Android 17）：旧包卸载后安装 v1.2.7、旧数据经备份迁移至新包（统计 63/50/42 保留），LSPosed 启用新模块并勾选健康/互联/电话作用域；首页显示 iPhone 已连接、OPPO 健康/OPPO 互联守护在线，模块适配三行均为已适配（11/4/3）；「iPhone」页显示连接状态、最近上报、断线自动重连开关；临时不锁屏已恢复。**待实测**：iPhone 真实断连后的自动重连端到端成功（需真实断开 iPhone 一次）。
 - **v1.2.6 正式发布（2026-12-31）**：新增应用内更新与国内镜像（下载后校验包名、签名证书与 SHA-256，交系统安装确认）、v2 紧凑 UI、中/英双语、历史 300 条/30 天与筛选、iPhone 连接状态、进程守护心跳；文案按官方产品语气打磨。主机测试 **124/124 通过**（含 13 项更新镜像单测与 12 项心跳/连接状态单测）。公开构建 631,911 字节 SHA-256 `4a21ff65…`；项目签名 APK 631,911 字节 SHA-256 `44900d5a…`（四项权限，已覆盖安装真机）。真机（Find X10 Pro Max / Android 17）复验：中文四页、English 切换与回系统、指南与更新卡片文案、iPhone 显示“已连接”、OPPO 健康/互联/电话三个守护进程在线（电话经真实来电加载新版模块后上报心跳“在线 · 9 秒前”）、模块适配三行均为已适配（健康 11 项 / 互联 4 项 / 电话 3 项），logcat 无崩溃；临时不锁屏设置已恢复（30000 / 0 / 5000 / false）。iPhone 断开转为“未连接”的分支未在真机触发（需真实断开 iPhone），由主机单测覆盖逻辑。
@@ -123,7 +128,7 @@ v1.2.8 正式发布（2027-01-01）：`v1.2.8` / versionCode 38 / build 38，应
   - Root 守护已验证心跳读取与脚本运行；进程被杀后的自动拉起（ColorOS 会先自行拉起）、心跳超时强重启、BootReceiver / 重启后的自动启动、24 小时功耗尚未直接验证。
   - 修复后的 Apple Watch 连接实况尚未在真实断连窗口做目视复验；应用内显示开关、系统允许状态与「已开启·待机」状态正常。
   - iPhone 骚扰来电自动挂断：已修复「汐渡 App 被停止后开关读不到而静默失效」的根因，并加入原生就绪条件探针，但仍未用真实 iPhone 骚扰来电完成端到端挂断验证；普通来电行为也需继续观察。来电保护只在当前已核对的电话版本上映射，系统更新后可能失效。
-  - 「发现新版本」与「打开发布页」按钮、检查失败/限流分支未在真机实测（测试时本地版本高于 GitHub 最新发布；版本比较逻辑已独立测试）。OPPO 互联的原生名称上报需该进程自然重载后生效，当前缺失名称由 Apple 公开接口补全。
+  - 「发现新版本」、下载与校验已可用于应用内更新；安装入口已在本版修复。检查失败/限流分支的真机覆盖仍有限。OPPO 互联的原生名称上报需该进程自然重载后生效，当前缺失名称由 Apple 公开接口补全。
 - **OPPO 原生已有能力**：双向短信流转、在 OPPO 接听 iPhone 来电、通话录音由 OPPO 提供，不属于汐渡功能；OPPO 互联原生提供来电/短信/通知共享、双向通知流转与逐应用名单，其中 OPPO → iPhone 通知与逐应用开关已由官方完整控制，汐渡不再实现；OPPO 手机来电流转到 iPhone 当前不可用，汐渡不提供相关承诺。
 - **内容历史**：默认关闭、仅本机，非云同步。只保存 OPPO 互联原生展示的 iPhone 入站通知和本地测试通知；遮蔽是有限规则，不能保证识别全部敏感信息，也不保证捕获所有通知类型。
 - **仍不在本版承诺内**：富媒体/大内容、回复输入框、快捷动作和通话界面扩展；更多 OPPO 机型及 ColorOS / OPPO 互联 / OPPO 健康版本；外屏、锁屏/AOD、折叠屏互通；低端性能、长期稳定性；原生白名单整表替换；状态栏小图标自定义；自动下载/静默安装更新、后台自动轮询更新。
@@ -137,14 +142,14 @@ v1.2.8 正式发布（2027-01-01）：`v1.2.8` / versionCode 38 / build 38，应
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-产物为 `app/dist/Tidecross-v1.2.8.apk`。公开构建使用本地开发密钥；仓库不包含发布签名私钥。
+产物为 `app/dist/Tidecross-v1.2.9.apk`。公开构建使用本地开发密钥；仓库不包含发布签名私钥。
 
 如果当前环境的 javac 无法向源码所在磁盘写 `.class`（例如源码位于只读/受限制的盘符），可用环境变量 `TIDECROSS_OUT_DIR` 把中间文件和产物重定向到可写目录：
 
 ```powershell
 $env:TIDECROSS_OUT_DIR = "C:\some\writable\out"
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
-# 产物在 C:\some\writable\out\dist\Tidecross-v1.2.8.apk
+# 产物在 C:\some\writable\out\dist\Tidecross-v1.2.9.apk
 python .\app\tests\run_tests.py
 # 测试输出在 C:\some\writable\out\tests
 ```

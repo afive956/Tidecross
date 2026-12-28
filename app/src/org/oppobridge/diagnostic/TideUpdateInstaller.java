@@ -41,7 +41,7 @@ final class TideUpdateInstaller {
     }
 
     static void install(Context context, File apk, PendingIntent resultIntent) throws Exception {
-        PackageInstaller installer = context.getSystemService(PackageInstaller.class);
+        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         if (installer == null) throw new IllegalStateException("installer unavailable");
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL);

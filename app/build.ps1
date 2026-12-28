@@ -75,8 +75,8 @@ $classesDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'class
 $dexDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'dex')
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $resolvedRoot 'dist')
 
-$versionName = '1.2.8'
-$versionCode = 38
+$versionName = '1.2.9'
+$versionCode = 39
 $artifact = "Tidecross-v$versionName.apk"
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw 'No Java sources found.' }
