@@ -174,6 +174,20 @@ final class TideContentArchive {
                 && !sbn.getPackageName().equals(context.getPackageName());
         if (!ownTest && !inboundIphone) return false;
 
+        return store(context, title, text, ownTest ? "test" : "iphone");
+    }
+
+    /**
+     * Store an outbound candidate only after the service has matched an allowed OPPO Linker
+     * outbound metadata event. The event is the confirmation; a local notification alone is not.
+     */
+    static boolean archiveOutbound(Context context, String title, String text) {
+        if (context == null || !isEnabled(context)) return false;
+        if (TextUtils.isEmpty(title) && TextUtils.isEmpty(text)) return false;
+        return store(context, title, text, "out");
+    }
+
+    private static boolean store(Context context, String title, String text, String source) {
         String maskedTitle = TideTextMask.redact(title);
         String maskedText = TideTextMask.redact(text);
         boolean masked = !maskedTitle.equals(title) || !maskedText.equals(text);
@@ -210,7 +224,7 @@ final class TideContentArchive {
                 entry.put("title", safeTitle);
                 entry.put("text", safeText);
                 entry.put("masked", masked);
-                entry.put("source", ownTest ? "test" : "iphone");
+                entry.put("source", source);
                 array.put(entry);
                 while (array.length() > MAX_ENTRIES) array.remove(0);
                 p.edit().putString(KEY_ENTRIES, array.toString())

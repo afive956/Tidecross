@@ -58,8 +58,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.12.1-alpha";
-    private static final int BUILD_NUMBER = 21;
+    private static final String VERSION_LABEL = "v0.13.0-alpha";
+    private static final int BUILD_NUMBER = 22;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -653,7 +653,7 @@ public final class DiagnosticActivity extends Activity {
         boolean access = TideContentArchive.hasListenerAccess(this);
         org.json.JSONArray entries = TideContentArchive.entries(this);
         c.addView(switchRow("保存入站通知标题与正文",
-                "默认关闭。开启并授予通知使用权后，只保存 OPPO 互联展示的 iPhone 通知；当前仅入站方向，出站正文历史尚未实现。仅本机私有存储，不上传、不导出。",
+                "默认关闭。开启并授予通知使用权后，保存 OPPO 互联展示的 iPhone 入站通知；出站仅在 OPPO→iPhone 通知实验开启时，依据 OPPO 放行回调匹配保存。仅本机私有存储，不上传、不导出。",
                 enabled, (buttonView, checked) -> {
                     if (updatingSwitch) return;
                     if (checked && !TideContentArchive.hasListenerAccess(this)) {
@@ -666,7 +666,7 @@ public final class DiagnosticActivity extends Activity {
                     if (checked) {
                         new AlertDialog.Builder(this)
                                 .setTitle("开启通知内容历史？")
-                                .setMessage("开启后，汐渡会在本机保存 OPPO 互联展示的 iPhone 入站通知标题与正文，先遮蔽敏感样式，最多 80 条、7 天自动清除；仅本机存储，不上传、不导出，可随时关闭或清空。")
+                                .setMessage("开启后，汐渡会在本机保存 OPPO 互联展示的 iPhone 入站通知，以及 OPPO→iPhone 通知实验放行时匹配到的本机通知标题与正文；先遮蔽敏感样式，最多 80 条、7 天自动清除，仅本机存储，不上传、不导出，可随时关闭或清空。")
                                 .setNegativeButton("取消", (dialog, which) -> renderCurrent(true))
                                 .setPositiveButton("开启", (dialog, which) -> {
                                     TideContentArchive.setEnabled(this, true);
@@ -742,9 +742,11 @@ public final class DiagnosticActivity extends Activity {
                     body.setLineSpacing(0f, 1.18f);
                     c.addView(body, margins(2, 4, 2, 0));
                 }
+                String source = item.optString("source", "");
                 String meta = dateClock.format(new Date(item.optLong("time", 0L)))
                         + (item.optBoolean("masked", false) ? " · 已遮蔽" : "")
-                        + ("test".equals(item.optString("source", "")) ? " · 本地测试" : "");
+                        + ("test".equals(source) ? " · 本地测试"
+                        : ("out".equals(source) ? " · 出站" : ("iphone".equals(source) ? " · 入站" : "")));
                 c.addView(textView(meta, 11, sub, false), margins(2, 4, 2, 0));
             }
             if (entries.length() > 20) {
@@ -1364,7 +1366,7 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout gaps = card();
         gaps.addView(textView("不把路线图写成已支持", 16, text, true), margins(0, 9, 0, 0));
         TextView gapText = textView(
-                "• 完整通知内容历史：仅入站标题/正文可在通知页显式开启本地归档；出站正文历史仍未完成。\n"
+                "• 完整通知内容历史：入站标题/正文可在通知页显式开启本地归档；出站仅匹配 OPPO→iPhone 实验放行回调，未覆盖原生出站/全量场景。\n"
                         + "• 自定义图标包：未实现；iPhone 通知图标仍由 OPPO 原生映射。\n"
                         + "• 原生白名单整表替换：未实现；仅有按应用的实验性强制放行名单。\n"
                         + "• 双向并行：仅验证受控普通通知与当前版本；富媒体、来电、回复、全应用与更多版本未覆盖。\n"
