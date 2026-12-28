@@ -96,14 +96,27 @@ final class LinkerNotificationHooks {
             boolean originalEnabled = Boolean.TRUE.equals(original);
             String appId = String.valueOf(chain.getArg(1));
             Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
-            boolean force = configEnabled(context, "notification_unlock");
-            INBOUND_EXPERIMENT.set(force);
-            String decision = originalEnabled ? "native" : (force ? "forced" : "blocked");
+            Bundle cfg = getConfig(context);
+            boolean experiment = cfg != null && cfg.getBoolean("notification_unlock", false);
+            boolean only = cfg != null && cfg.getBoolean("inbound_allowlist_only", false);
+            java.util.ArrayList<String> allow = cfg == null ? null : cfg.getStringArrayList("inbound_allow");
+            boolean listed = allow != null && allow.contains(appId);
+            boolean force = experiment && (!only || listed);
+            boolean masterForced = Boolean.TRUE.equals(INBOUND_MASTER_FORCED.get());
+            boolean result = originalEnabled || force;
+            // If our master hook opened a normally-closed gate, an app outside a selective allowlist
+            // must still stay blocked; native allows with the original master left untouched are preserved.
+            if (masterForced && only && !listed) result = false;
+            boolean bypassed = force && (!originalEnabled || masterForced);
+            String decision = !result ? "blocked" : (bypassed ? "forced" : "native");
+            INBOUND_EXPERIMENT.set(experiment);
             INBOUND_DECISION.set(decision);
             INBOUND_APP_ID.set(appId);
             WatchDiagnosticModule.guardLog(Log.INFO,
-                    "[linker] iosAppEnable appId=" + appId + " original=" + originalEnabled + " force=" + force, null);
-            return force ? Boolean.TRUE : original;
+                    "[linker] iosAppEnable appId=" + appId + " original=" + originalEnabled + " experiment=" + experiment
+                            + " only=" + only + " listed=" + listed + " masterForced=" + masterForced
+                            + " result=" + result, null);
+            return result ? Boolean.TRUE : Boolean.FALSE;
         });
         WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getIosAppNotifyEnable", null);
     }
@@ -174,17 +187,27 @@ final class LinkerNotificationHooks {
                 boolean originalEnabled = Boolean.TRUE.equals(original);
                 String pkg = String.valueOf(chain.getArg(1));
                 Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
-                boolean force = configEnabled(context, "outbound_unlock");
+                Bundle cfg = getConfig(context);
+                boolean experiment = cfg != null && cfg.getBoolean("outbound_unlock", false);
+                boolean only = cfg != null && cfg.getBoolean("outbound_allowlist_only", false);
+                java.util.ArrayList<String> allow = cfg == null ? null : cfg.getStringArrayList("outbound_allow");
+                boolean listed = allow != null && allow.contains(pkg);
                 // Never force OPPO Linker's own internal notifications back through its iPhone agent.
                 // Those include locally displayed ANCS notifications; forcing them would create a loop.
                 boolean selfPackage = "com.oplus.linker".equals(pkg) || "org.oppobridge.diagnostic".equals(pkg);
-                boolean effectiveForce = force && !selfPackage;
-                OUTBOUND_EXPERIMENT.set(force);
-                String decision = originalEnabled ? "native" : (effectiveForce ? "forced" : "blocked");
+                boolean force = experiment && !selfPackage && (!only || listed);
+                boolean masterForced = Boolean.TRUE.equals(OUTBOUND_MASTER_FORCED.get());
+                boolean result = originalEnabled || force;
+                if (masterForced && !force) result = false;
+                boolean bypassed = force && (!originalEnabled || masterForced);
+                String decision = !result ? "blocked" : (bypassed ? "forced" : "native");
+                OUTBOUND_EXPERIMENT.set(experiment);
                 OUTBOUND_DECISION.set(decision);
                 WatchDiagnosticModule.guardLog(Log.INFO,
-                        "[linker] outboundAppEnable pkg=" + pkg + " original=" + originalEnabled + " force=" + force, null);
-                return effectiveForce ? Boolean.TRUE : original;
+                        "[linker] outboundAppEnable pkg=" + pkg + " original=" + originalEnabled + " experiment=" + experiment
+                                + " only=" + only + " listed=" + listed + " self=" + selfPackage
+                                + " masterForced=" + masterForced + " result=" + result, null);
+                return result ? Boolean.TRUE : Boolean.FALSE;
             });
             WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok isAppEnabled", null);
         } catch (Throwable error) {
@@ -223,7 +246,6 @@ final class LinkerNotificationHooks {
                 Context context = chain.getThisObject() instanceof Context ? (Context) chain.getThisObject() : null;
                 String decision = OUTBOUND_DECISION.get();
                 if (decision == null) decision = "blocked";
-                if ("native".equals(decision) && Boolean.TRUE.equals(OUTBOUND_MASTER_FORCED.get())) decision = "forced";
                 boolean selfPackage = "com.oplus.linker".equals(pkg) || "org.oppobridge.diagnostic".equals(pkg);
                 if (context != null && !selfPackage && Boolean.TRUE.equals(OUTBOUND_EXPERIMENT.get())) {
                     reportEvent(context, "out", pkg, decision);
@@ -240,12 +262,16 @@ final class LinkerNotificationHooks {
     }
 
     private static boolean configEnabled(Context context, String key) {
-        if (context == null) return false;
+        Bundle result = getConfig(context);
+        return result != null && result.getBoolean(key, false);
+    }
+
+    private static Bundle getConfig(Context context) {
+        if (context == null) return null;
         try {
-            Bundle result = context.getContentResolver().call(BRIDGE, "get_config", null, null);
-            return result != null && result.getBoolean(key, false);
+            return context.getContentResolver().call(BRIDGE, "get_config", null, null);
         } catch (Throwable error) {
-            return false;
+            return null;
         }
     }
 

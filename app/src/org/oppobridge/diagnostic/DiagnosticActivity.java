@@ -32,15 +32,19 @@ import org.json.JSONObject;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * OPLink-Bridge companion UI. A native, dependency-free dashboard for the state and configuration
  * reported by the OPPO Health / OPPO Linker hooks. All text here is newly written for this project.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.6.3-alpha";
+    private static final String VERSION_LABEL = "v0.7.1-alpha";
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String[] TAB_ICONS = {"◉", "◷", "✦", "⚙"};
@@ -61,6 +65,7 @@ public final class DiagnosticActivity extends Activity {
     private long shownRevision = -1;
     private String shownState = "";
     private boolean shownAuto, shownIn, shownOut;
+    private boolean shownAllowBoth, shownInOnly, shownOutOnly;
 
     private LinearLayout heroCard;
     private TextView heroStatus;
@@ -77,7 +82,8 @@ public final class DiagnosticActivity extends Activity {
                     return;
                 }
                 if (shownTab != currentTab || s.revision != shownRevision || !s.state.equals(shownState)
-                        || s.autoReconnect != shownAuto || s.inbound != shownIn || s.outbound != shownOut) {
+                        || s.autoReconnect != shownAuto || s.inbound != shownIn || s.outbound != shownOut
+                        || s.allowBoth != shownAllowBoth || s.inboundOnly != shownInOnly || s.outboundOnly != shownOutOnly) {
                     renderCurrent(true);
                 } else {
                     applyHero(s);
@@ -175,6 +181,9 @@ public final class DiagnosticActivity extends Activity {
         shownAuto = s.autoReconnect;
         shownIn = s.inbound;
         shownOut = s.outbound;
+        shownAllowBoth = s.allowBoth;
+        shownInOnly = s.inboundOnly;
+        shownOutOnly = s.outboundOnly;
 
         addHeader();
         switch (currentTab) {
@@ -340,17 +349,33 @@ public final class DiagnosticActivity extends Activity {
     // ------------------------------------------------------------------ notifications
 
     private void buildNotifications(Snapshot s) {
+        boolean both = s.allowBoth;
         LinearLayout notice = new LinearLayout(this);
         notice.setOrientation(LinearLayout.HORIZONTAL);
-        notice.setBackground(rounded(dark ? orangeSoft : Color.rgb(255, 244, 222), 20));
+        notice.setBackground(rounded(both ? greenSoft : (dark ? orangeSoft : Color.rgb(255, 244, 222)), 20));
         notice.setPadding(dp(16), dp(13), dp(16), dp(13));
-        TextView warning = textView("!", 18, orange, true);
+        TextView warning = textView(both ? "✓" : "!", 18, both ? green : orange, true);
         notice.addView(warning);
-        TextView noticeText = textView("两个通知实验目前互斥：开启一个会自动关闭另一个，避免两端通知来回反射形成回环。", 13, dark ? Color.rgb(255, 211, 149) : Color.rgb(127, 78, 18), false);
+        String noticeString = both
+                ? "双向同时运行实验已开启：两个方向可以同时启用。OPPO 互联自身内部通知始终被排除，但仍建议只在测试时启用并留意是否出现重复通知。"
+                : "两个通知实验默认互斥：开启一个会自动关闭另一个，避免两端通知来回反射形成回环。";
+        int noticeColor = both ? green : (dark ? Color.rgb(255, 211, 149) : Color.rgb(127, 78, 18));
+        TextView noticeText = textView(noticeString, 13, noticeColor, false);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nlp.leftMargin = dp(10);
         notice.addView(noticeText, nlp);
         content.addView(notice);
+
+        addSpace(14);
+        LinearLayout bothCard = card();
+        bothCard.addView(switchRow("高级实验：允许双向同时运行",
+                "默认关闭，两个通知实验保持互斥。开启后可以同时启用入站与出站；OPPO 互联自身内部通知仍永不强制外发。请仅在测试时使用，留意通知是否重复或循环。",
+                s.allowBoth, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    setFlag("set_allow_bidirectional", checked);
+                    renderCurrent(true);
+                }));
+        content.addView(bothCard);
 
         addSpace(18);
         addLabel("入站 · iPhone → OPPO");
@@ -364,6 +389,8 @@ public final class DiagnosticActivity extends Activity {
                     setFlag("set_notification_unlock", checked);
                     renderCurrent(true);
                 }));
+        addSpace(12);
+        content.addView(policyCard(s, true));
 
         addSpace(20);
         addLabel("出站 · OPPO → iPhone");
@@ -377,6 +404,8 @@ public final class DiagnosticActivity extends Activity {
                     setFlag("set_outbound_unlock", checked);
                     renderCurrent(true);
                 }));
+        addSpace(12);
+        content.addView(policyCard(s, false));
 
         addSpace(20);
         addLabel("通知事件");
@@ -416,6 +445,81 @@ public final class DiagnosticActivity extends Activity {
         return t;
     }
 
+    /** Per-direction selective policy. Observed identifiers come only from metadata history. */
+    private LinearLayout policyCard(Snapshot s, boolean inbound) {
+        LinearLayout c = card();
+        boolean only = inbound ? s.inboundOnly : s.outboundOnly;
+        Set<String> allow = inbound ? s.inboundAllow : s.outboundAllow;
+        String title = "仅放行选定应用";
+        createSwitchRow(c, title,
+                "关闭：方向实验开启时对全部普通应用生效。开启：只强制放行下面勾选的应用，其它应用保持 OPPO 原生判断。OPPO 互联自身内部通知始终不强制。",
+                only, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    setFlag(inbound ? "set_inbound_allowlist_only" : "set_outbound_allowlist_only", checked);
+                    renderCurrent(true);
+                });
+        TextView stateLine = textView(only
+                ? "名单模式：留空时不会强制放行任何应用；已选 " + allow.size() + " 个。"
+                : "当前为全部应用模式；下面勾选会预存名单，但切换为“仅放行选定应用”后才生效。", 12, only ? accent : sub, false);
+        stateLine.setLineSpacing(0f, 1.2f);
+        c.addView(stateLine, margins(2, 6, 2, 8));
+        Map<String, Integer> observed = observedApps(s, inbound);
+        // Keep selected IDs manageable even after history was cleared or their events aged out.
+        for (String saved : allow) {
+            if (!observed.containsKey(saved)) observed.put(saved, 0);
+        }
+        if (observed.isEmpty()) {
+            emptyState(c, "还没有观察到应用。开启对应方向实验并产生一条通知后，这里会列出应用标识供勾选；只记录元数据。");
+        } else {
+            for (Map.Entry<String, Integer> entry : observed.entrySet()) {
+                addDivider(c);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(1), dp(8), dp(1), dp(8));
+                LinearLayout texts = new LinearLayout(this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                TextView key = textView(entry.getKey(), 14, text, true);
+                key.setMaxLines(1);
+                key.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(key);
+                TextView count = textView(entry.getValue() == 0 ? "名单已选 · 暂无近期事件" : "已观察到 " + entry.getValue() + " 次", 12, sub, false);
+                texts.addView(count, margins(0, 3, 0, 0));
+                row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                Switch sw = new Switch(this);
+                sw.setChecked(allow.contains(entry.getKey()));
+                sw.setButtonTintList(ColorStateList.valueOf(accent));
+                sw.setOnCheckedChangeListener((buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    setAppRule(inbound ? "in" : "out", entry.getKey(), checked);
+                    renderCurrent(true);
+                });
+                row.addView(sw);
+                c.addView(row);
+            }
+        }
+        return c;
+    }
+
+    private void createSwitchRow(LinearLayout parent, String title, String description, boolean checked,
+                                 android.widget.CompoundButton.OnCheckedChangeListener listener) {
+        parent.addView(switchRow(title, description, checked, listener));
+    }
+
+    private Map<String, Integer> observedApps(Snapshot s, boolean inbound) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        String prefix = inbound ? "iPhone 通知：" : "本机通知 → iPhone：";
+        List<Event> source = events(s, inbound ? "in" : "out", 120);
+        for (Event e : source) {
+            if (!e.label.startsWith(prefix)) continue;
+            String key = e.label.substring(prefix.length());
+            if (key.isEmpty()) continue;
+            Integer old = counts.get(key);
+            counts.put(key, old == null ? 1 : old + 1);
+        }
+        return counts;
+    }
+
     // ------------------------------------------------------------------ settings
 
     private void buildSettings(Snapshot s) {
@@ -444,7 +548,7 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout info = card();
         addInfoRow(info, "应用", "OPLink-Bridge", text);
         addDivider(info);
-        addInfoRow(info, "版本", VERSION_LABEL + " · build 12", text);
+        addInfoRow(info, "版本", VERSION_LABEL + " · build 14", text);
         addDivider(info);
         addInfoRow(info, "包名", "org.oppobridge.diagnostic", text);
         addDivider(info);
@@ -490,7 +594,7 @@ public final class DiagnosticActivity extends Activity {
     private void confirmReset() {
         new AlertDialog.Builder(this)
                 .setTitle("清空统计与事件记录？")
-                .setMessage("将清除累计重试、累计放行次数和最近事件列表。不会改变三个实验开关，也不会修改 OPPO 系统设置。")
+                .setMessage("将清除累计重试、累计放行次数和最近事件列表。不会改变功能开关、应用名单或 OPPO 系统设置。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空", (dialog, which) -> {
                     try {
@@ -679,6 +783,17 @@ public final class DiagnosticActivity extends Activity {
         }
     }
 
+    private void setAppRule(String direction, String key, boolean allowed) {
+        try {
+            Bundle request = new Bundle();
+            request.putString("direction", direction);
+            request.putString("key", key);
+            request.putBoolean("allowed", allowed);
+            getContentResolver().call(BRIDGE, "set_allow_app", null, request);
+        } catch (Throwable ignored) {
+        }
+    }
+
     // ------------------------------------------------------------------ generic view helpers
 
     private LinearLayout card() {
@@ -819,6 +934,8 @@ public final class DiagnosticActivity extends Activity {
         long stateChangedAt, lastConnectedAt, updatedAt, retryDispatched;
         int attempts;
         boolean autoReconnect = true, inbound, outbound;
+        boolean allowBoth, inboundOnly, outboundOnly;
+        Set<String> inboundAllow = new HashSet<>(), outboundAllow = new HashSet<>();
         long totalRetries, totalInboundAllowed, totalOutboundAllowed, totalInboundForced, totalOutboundForced, totalRecoveries, totalDisconnects;
         long revision;
         JSONArray events = new JSONArray();
@@ -835,6 +952,13 @@ public final class DiagnosticActivity extends Activity {
             s.autoReconnect = b.getBoolean("auto_reconnect", true);
             s.inbound = b.getBoolean("notification_unlock", false);
             s.outbound = b.getBoolean("outbound_unlock", false);
+            s.allowBoth = b.getBoolean("allow_bidirectional", false);
+            s.inboundOnly = b.getBoolean("inbound_allowlist_only", false);
+            s.outboundOnly = b.getBoolean("outbound_allowlist_only", false);
+            ArrayList<String> inAllow = b.getStringArrayList("inbound_allow");
+            if (inAllow != null) s.inboundAllow.addAll(inAllow);
+            ArrayList<String> outAllow = b.getStringArrayList("outbound_allow");
+            if (outAllow != null) s.outboundAllow.addAll(outAllow);
             s.totalRetries = b.getLong("total_retries", 0L);
             s.totalInboundAllowed = b.getLong("total_inbound_allowed", 0L);
             s.totalOutboundAllowed = b.getLong("total_outbound_allowed", 0L);

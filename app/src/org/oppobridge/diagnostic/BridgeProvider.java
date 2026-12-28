@@ -13,6 +13,10 @@ import android.os.Process;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+
 /**
  * Small, explicitly authorized local bridge between the companion app and the hooks running in
  * OPPO Health's :transport process. It is intentionally not a generic file or SQLite provider.
@@ -132,6 +136,7 @@ public final class BridgeProvider extends ContentProvider {
                             prefs().getBoolean("notification_unlock", false));
                     out.putBoolean("outbound_unlock",
                             prefs().getBoolean("outbound_unlock", false));
+                    putPolicyFields(prefs(), out);
                     return out;
                 }
                 case "report_state": {
@@ -274,6 +279,7 @@ public final class BridgeProvider extends ContentProvider {
                         out.putLong("total_disconnects", p.getLong("total_disconnects", 0L));
                         out.putString("events_json", p.getString("events_json", "[]"));
                         out.putLong("events_revision", p.getLong("events_revision", 0L));
+                        putPolicyFields(p, out);
                     }
                     return out;
                 }
@@ -292,8 +298,10 @@ public final class BridgeProvider extends ContentProvider {
                     boolean enabled = extras != null && extras.getBoolean("enabled", false);
                     synchronized (LOCK) {
                         SharedPreferences.Editor editor = prefs().edit().putBoolean("notification_unlock", enabled);
-                        // Alpha safety: enabling one direction disables the other to avoid notification echo loops.
-                        if (enabled) editor.putBoolean("outbound_unlock", false);
+                        // Default safety remains mutually exclusive. A separate, explicit experiment allows both.
+                        if (enabled && !prefs().getBoolean("allow_bidirectional", false)) {
+                            editor.putBoolean("outbound_unlock", false);
+                        }
                         editor.apply();
                     }
                     Bundle out = new Bundle();
@@ -305,11 +313,76 @@ public final class BridgeProvider extends ContentProvider {
                     boolean enabled = extras != null && extras.getBoolean("enabled", false);
                     synchronized (LOCK) {
                         SharedPreferences.Editor editor = prefs().edit().putBoolean("outbound_unlock", enabled);
-                        if (enabled) editor.putBoolean("notification_unlock", false);
+                        if (enabled && !prefs().getBoolean("allow_bidirectional", false)) {
+                            editor.putBoolean("notification_unlock", false);
+                        }
                         editor.apply();
                     }
                     Bundle out = new Bundle();
                     out.putBoolean("outbound_unlock", enabled);
+                    return out;
+                }
+                case "set_allow_bidirectional": {
+                    requireOwnUid();
+                    boolean enabled = extras != null && extras.getBoolean("enabled", false);
+                    synchronized (LOCK) {
+                        SharedPreferences p = prefs();
+                        SharedPreferences.Editor editor = p.edit().putBoolean("allow_bidirectional", enabled);
+                        // Turning the advanced permission back off must never leave both directions active.
+                        if (!enabled && p.getBoolean("notification_unlock", false) && p.getBoolean("outbound_unlock", false)) {
+                            editor.putBoolean("outbound_unlock", false);
+                        }
+                        editor.apply();
+                    }
+                    Bundle out = new Bundle();
+                    out.putBoolean("allow_bidirectional", enabled);
+                    return out;
+                }
+                case "set_inbound_allowlist_only":
+                case "set_outbound_allowlist_only": {
+                    requireOwnUid();
+                    boolean inbound = "set_inbound_allowlist_only".equals(method);
+                    boolean enabled = extras != null && extras.getBoolean("enabled", false);
+                    synchronized (LOCK) {
+                        prefs().edit().putBoolean(inbound ? "inbound_allowlist_only" : "outbound_allowlist_only", enabled).apply();
+                    }
+                    Bundle out = new Bundle();
+                    out.putBoolean(inbound ? "inbound_allowlist_only" : "outbound_allowlist_only", enabled);
+                    return out;
+                }
+                case "set_allow_app": {
+                    requireOwnUid();
+                    if (extras == null) return null;
+                    String direction = extras.getString("direction", "");
+                    String key = extras.getString("key", "");
+                    boolean allowed = extras.getBoolean("allowed", false);
+                    if (!("in".equals(direction) || "out".equals(direction)) || key == null || key.isEmpty() || key.length() > 200) {
+                        Bundle bad = new Bundle();
+                        bad.putBoolean("ok", false);
+                        bad.putString("error", "invalid app rule");
+                        return bad;
+                    }
+                    boolean safeKey = true;
+                    for (int i = 0; i < key.length(); i++) {
+                        char c = key.charAt(i);
+                        if (c < 0x20 || c == 0x7f) { safeKey = false; break; }
+                    }
+                    if (!safeKey) {
+                        Bundle bad = new Bundle();
+                        bad.putBoolean("ok", false);
+                        bad.putString("error", "invalid app key");
+                        return bad;
+                    }
+                    String prefKey = "in".equals(direction) ? "inbound_allow" : "outbound_allow";
+                    synchronized (LOCK) {
+                        SharedPreferences p = prefs();
+                        Set<String> next = new HashSet<>(p.getStringSet(prefKey, new HashSet<>()));
+                        if (allowed) next.add(key); else next.remove(key);
+                        prefs().edit().putStringSet(prefKey, next).apply();
+                    }
+                    Bundle out = new Bundle();
+                    out.putBoolean("ok", true);
+                    out.putBoolean("allowed", allowed);
                     return out;
                 }
                 default:
@@ -323,6 +396,15 @@ public final class BridgeProvider extends ContentProvider {
             out.putString("error", error.getClass().getSimpleName() + ": " + error.getMessage());
             return out;
         }
+    }
+
+    /** Return policy config and the app allowlists to trusted target-UID hooks. */
+    private void putPolicyFields(SharedPreferences p, Bundle out) {
+        out.putBoolean("allow_bidirectional", p.getBoolean("allow_bidirectional", false));
+        out.putBoolean("inbound_allowlist_only", p.getBoolean("inbound_allowlist_only", false));
+        out.putBoolean("outbound_allowlist_only", p.getBoolean("outbound_allowlist_only", false));
+        out.putStringArrayList("inbound_allow", new ArrayList<>(p.getStringSet("inbound_allow", new HashSet<>())));
+        out.putStringArrayList("outbound_allow", new ArrayList<>(p.getStringSet("outbound_allow", new HashSet<>())));
     }
 
     private static String friendlyWatchReason(String reason) {

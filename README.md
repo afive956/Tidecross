@@ -2,7 +2,7 @@
 
 面向 ColorOS 17 / Android 17 的实验性 LSPosed 模块原型（应用桌面名称 **OPLink-Bridge**，包名 `org.oppobridge.diagnostic`）：连接 OPPO 健康与 Apple Watch，并对 OPPO 互联的 iPhone 通知本地白名单做可选放行。
 
-> **状态：v0.6.3-alpha，测试版本。** `v0.*` 仅用于测试；完成后续功能与回归后正式版才使用 `v1.0.0`。非 OPPO、Apple、小米官方项目，与任何厂商无关联或背书。未复制或分发 MiLink Bridge、OPPO、Apple 的源码、APK 或资源。本项目以 **GPL-3.0-only** 发布，详见仓库根目录 `LICENSE`。
+> **状态：v0.7.1-alpha，测试版本。** `v0.*` 仅用于测试；完成后续功能与回归后正式版才使用 `v1.0.0`。非 OPPO、Apple、小米官方项目，与任何厂商无关联或背书。未复制或分发 MiLink Bridge、OPPO、Apple 的源码、APK 或资源。本项目以 **GPL-3.0-only** 发布，详见仓库根目录 `LICENSE`。
 
 ## 已实现并在实机验证的能力
 
@@ -26,6 +26,17 @@
 界面通过进程内 Provider 每约 1 秒读取快照，连接状态或事件变化时自动刷新；配置开关立即可用。历史与统计持久化，最多保留最近 120 条事件。累计原生重试按增量累计，OPPO 健康进程重载后不会倒退。Provider 写状态/配置只接受 OPPO 健康或 OPPO 互联 UID，改设置/清历史只接受本应用 UID。
 
 原型的去重/安全收尾：相同通知元数据在 1.5 秒内重复上报只记一次；实验关闭时不写原生拦截历史；出站实验**永不强制 OPPO 互联自身或本诊断应用的内部通知**，降低回环风险。
+
+## v0.7 按应用名单与双向并行实验
+
+- 通知页的入站/出站各自新增 **“仅放行选定应用”** 模式（`inbound_allowlist_only` / `outbound_allowlist_only`）。关闭时保留原来的全应用实验；开启时只有名单内的 Bundle ID / 包名会被强制放行，空白名单不会强制任何应用，但原生已经允许的通知仍按原生行为展示。
+- 被通知历史观察到的应用会列在对应方向的策略卡内，可直接勾选加入/移出名单（`inbound_allow` / `outbound_allow`，仅本应用 UID 可写）。未观察到事件但已保存的名单项在清空历史后仍可取消。名单持久化，`reset_history` 不清名单。
+- 在原生总开关被本模块打开、但某应用不在选择性名单内时，应用层 Hook 会把结果重新关回，避免强制总开关把未选应用顺带放开；日志明确区分 `experiment / only / listed / masterForced / result`。
+- **高级实验“允许双向同时运行”**（`allow_bidirectional`，默认关闭）：关闭时两方向仍自动互斥；开启后允许两者同时 `true`。出站永不强制 OPPO 互联自身内部通知，所以 OPPO 展示的入站通知不会被再次外发。
+- 真机实测（OPPO Find X10 Pro Max / v0.7.0-alpha 逻辑 + v0.7.1 UI）：
+  - 出站空名单：shell 本机通知 `outbound_blocked`，allowed/forced 不加；勾选 shell 后同包 `outbound_forced` 加 1，期间抖音通知仍 blocked。
+  - 入站空名单：iPhone 的 `com.qiyi.iphone`、`com.tencent.workbuddy.app` 被记录 blocked，未增加放行次数；勾选 WorkBuddy 后，下一次 iPhone 通知 `inbound_forced` 且用户确认 OPPO 只展示一次。
+  - 双向同时开启（各用名单）：本机 WorkBuddy 通知在出站侧 blocked；随后 iPhone WorkBuddy 通知在入站侧 forced 并展示；OPPO 自身的 `com.oplus.linker` 出站回调 `self=true result=false`，15 秒观察没有继续发往 iPhone，也没有后续入站/出站事件形成循环。用户确认测试通知在 iPhone 仅显示一份。
 
 ## 工作方式
 
@@ -87,7 +98,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 - 仅是对上述实际版本的互操作实现；类名、系统设置、进程布局或厂商策略变化可能导致失效，需重新分析实际 APK。
 - 连接守护只处理 OPPO 上层断连后的原生回连，不是射频/蓝牙防断链，不保证所有失败模式恢复；传输层失败、重试耗尽、OPPO 健康进程被杀、蓝牙关闭等未完全覆盖。
 - 通知实验只改变本机布尔判断。媒体、进度、group summary、未接/重复来电、部分短信等原生过滤仍存在；iPhone 未发送 ANCS、连接中断、远端版本/权限/服务策略不满足时仍可能不展示。
-- 当前双向通知实验不能同时开启。v0.6 已有**元数据级**通知历史（不含标题/正文）与短窗口去重；仍没有完整通知内容历史、自定义图标、按应用白名单 UI。OPPO 原生自带的图标/名称映射在已验证的入站通知上工作。
+- 默认仍保持两方向互斥；只有显式开启高级双向实验才允许同时运行。这次回环验证覆盖了 shell 与 WorkBuddy 的受控普通通知、OPPO 互联 17.25.6 与当前 iPhone；不保证所有应用/远端版本/通话或富媒体通知都没有自然回显，仍建议观察使用。已有**元数据级**历史、短窗口去重与按应用强制放行名单；仍没有完整通知内容历史、自定义图标包或按应用的原生白名单替换。
 - 没有实现也不声称支持原 MiLink Bridge 的通话录音、HFP 对话接续、短信、拨号器、折叠屏等小米专属能力；这些需要针对 ColorOS 组件重新评估。
 - 没有对用户设备进行动态测试之外的恶意软件/安全认证；使用 Root、LSPosed 与实验 Hook 有系统稳定性风险，请自行备份并仅在备用环境尝试。
 
