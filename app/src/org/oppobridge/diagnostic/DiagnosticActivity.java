@@ -60,7 +60,7 @@ import java.util.Set;
  */
 public final class DiagnosticActivity extends Activity {
     private static final String VERSION_LABEL = "v1.0.0";
-    private static final int BUILD_NUMBER = 25;
+    private static final int BUILD_NUMBER = 26;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -73,7 +73,7 @@ public final class DiagnosticActivity extends Activity {
     private static final String UI_LOG_TAG = "TidecrossUi";
     private static final String UI_PREFS = "tidecross_ui_prefs";
     private static final String PREF_DEVELOPER = "developer_mode";
-    private static final String PREF_ONBOARDING = "onboarding_seen_v1";
+    private static final String PREF_ONBOARDING = "onboarding_seen_v1_release";
     private static final String GITHUB_URL = "https://github.com/afive956/Tidecross";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
