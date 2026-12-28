@@ -1,0 +1,201 @@
+package org.oppobridge.diagnostic;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.Bundle;
+import android.util.Log;
+
+import io.github.libxposed.api.XposedInterface;
+import io.github.libxposed.api.XposedModule;
+
+import java.lang.reflect.Method;
+
+/**
+ * Experimental cross-device notification gates for the real OPPO Linker ("OPPO 互联") app.
+ * Independent new implementation for com.oplus.linker 17.25.6; each direction is off by default.
+ *
+ * Observed in the device APK:
+ *   - IPhoneConnectionManager receives ANCS notification data from the iPhone;
+ *   - IPhoneNotificationManager.getIosAppNotifyEnable(Context, iOS bundle id) rejects apps
+ *     not enabled in OPPO's per-app list;
+ *   - when allowed, IPhoneNotificationManager.showAncsNotification posts the local notification.
+ * The reverse OPPO -> iPhone direction has a separate opt-in switch and hooks the two LOCAL
+ * pre-upload checks only. It does not generate notifications or bypass any remote-side policy.
+ * Incoming and outgoing experiments are not intended to be enabled together yet (echo risk).
+ * This code never parses/logs notification content.
+ */
+final class LinkerNotificationHooks {
+    private static final String TAG = "OPPOWatchBridge";
+    private static final String MANAGER = "com.oplus.linker.feature.ios.client.notification.IPhoneNotificationManager";
+    private static final String SETTINGS = "com.oplus.linker.feature.ios.client.utils.SettingsUtils";
+    private static final String REMOTE_HELPER = "com.oplus.linker.feature.ios.client.utils.IphoneRemotePhase2Helper";
+    private static final String REMOTE_REPOSITORY = "com.oplus.linker.feature.ios.client.repository.NotificationFromRemoteRepository";
+    private static final String LISTENER = "com.oplus.linker.feature.ios.client.connection.notification.IosNotificationListenerService";
+    private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
+
+    private LinkerNotificationHooks() {
+    }
+
+    static void install(XposedModule module, ClassLoader cl, String process) {
+        try {
+            Class<?> owner = Class.forName(MANAGER, false, cl);
+            hookAppEnable(module, owner);
+            hookShow(module, owner);
+            hookMasterEnable(module, cl);
+            hookOutboundMaster(module, cl);
+            hookOutboundAppEnable(module, cl);
+            hookOutboundPosted(module, cl);
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] notification hooks installed process=" + process
+                    + " inbound=3 outbound=3", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook installation failed safely", error);
+        }
+    }
+
+    /** OPPO's master switch lives in Settings.System and is checked before showAncsNotification. */
+    private static void hookMasterEnable(XposedModule module, ClassLoader cl) {
+        try {
+            Class<?> owner = Class.forName(SETTINGS, false, cl);
+            Method method = owner.getDeclaredMethod("getNotificationEnable", Context.class);
+            method.setAccessible(true);
+            module.hook(method).intercept(chain -> {
+                Object original = chain.proceed();
+                boolean originalEnabled = Boolean.TRUE.equals(original);
+                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
+                boolean force = configEnabled(context, "notification_unlock");
+                WatchDiagnosticModule.guardLog(Log.INFO,
+                        "[linker] masterEnable original=" + originalEnabled + " force=" + force, null);
+                return force ? Boolean.TRUE : original;
+            });
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getNotificationEnable", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getNotificationEnable", error);
+        }
+    }
+
+    private static void hookAppEnable(XposedModule module, Class<?> owner) throws Exception {
+        Method method = owner.getDeclaredMethod("getIosAppNotifyEnable", Context.class, String.class);
+        method.setAccessible(true);
+        module.hook(method).intercept(chain -> {
+            Object original = null;
+            try {
+                original = chain.proceed();
+            } catch (Throwable error) {
+                WatchDiagnosticModule.guardLog(Log.WARN, "[linker] original getIosAppNotifyEnable threw", error);
+                throw error;
+            }
+            boolean originalEnabled = Boolean.TRUE.equals(original);
+            String appId = String.valueOf(chain.getArg(1));
+            Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
+            boolean force = configEnabled(context, "notification_unlock");
+            WatchDiagnosticModule.guardLog(Log.INFO,
+                    "[linker] iosAppEnable appId=" + appId + " original=" + originalEnabled + " force=" + force, null);
+            return force ? Boolean.TRUE : original;
+        });
+        WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getIosAppNotifyEnable", null);
+    }
+
+    private static void hookShow(XposedModule module, Class<?> owner) {
+        try {
+            Method method = owner.getDeclaredMethod("showAncsNotification", Context.class, byte[].class);
+            method.setAccessible(true);
+            module.hook(method).intercept(chain -> {
+                int bytes = chain.getArg(1) instanceof byte[] ? ((byte[]) chain.getArg(1)).length : -1;
+                long started = android.os.SystemClock.elapsedRealtime();
+                Object result = chain.proceed();
+                WatchDiagnosticModule.guardLog(Log.INFO,
+                        "[linker] showAncsNotification entered bytes=" + bytes + " elapsedMs="
+                                + (android.os.SystemClock.elapsedRealtime() - started), null);
+                return result;
+            });
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok showAncsNotification", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss showAncsNotification", error);
+        }
+    }
+
+    // ---- reverse direction: local OPPO notification -> OPPO's iPhone relay agent ----
+
+    private static void hookOutboundMaster(XposedModule module, ClassLoader cl) {
+        try {
+            Class<?> owner = Class.forName(REMOTE_HELPER, false, cl);
+            Method method = owner.getDeclaredMethod("getEffectiveNotificationEnable", Context.class);
+            method.setAccessible(true);
+            module.hook(method).intercept(chain -> {
+                Object original = chain.proceed();
+                boolean originalEnabled = Boolean.TRUE.equals(original);
+                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
+                boolean force = configEnabled(context, "outbound_unlock");
+                WatchDiagnosticModule.guardLog(Log.INFO,
+                        "[linker] outboundMaster original=" + originalEnabled + " force=" + force, null);
+                return force ? Boolean.TRUE : original;
+            });
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok getEffectiveNotificationEnable", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss getEffectiveNotificationEnable", error);
+        }
+    }
+
+    private static void hookOutboundAppEnable(XposedModule module, ClassLoader cl) {
+        try {
+            Class<?> owner = Class.forName(REMOTE_REPOSITORY, false, cl);
+            Method method = owner.getDeclaredMethod("isAppEnabled", Context.class, String.class);
+            method.setAccessible(true);
+            module.hook(method).intercept(chain -> {
+                Object original = chain.proceed();
+                boolean originalEnabled = Boolean.TRUE.equals(original);
+                String pkg = String.valueOf(chain.getArg(1));
+                Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
+                boolean force = configEnabled(context, "outbound_unlock");
+                WatchDiagnosticModule.guardLog(Log.INFO,
+                        "[linker] outboundAppEnable pkg=" + pkg + " original=" + originalEnabled + " force=" + force, null);
+                return force ? Boolean.TRUE : original;
+            });
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok isAppEnabled", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss isAppEnabled", error);
+        }
+    }
+
+    /** Read-only observation that the native local-notification listener executed. No content is logged. */
+    private static void hookOutboundPosted(XposedModule module, ClassLoader cl) {
+        try {
+            Class<?> owner = Class.forName(LISTENER, false, cl);
+            Method target = null;
+            for (Method candidate : owner.getDeclaredMethods()) {
+                if ("onNotificationPosted".equals(candidate.getName()) && candidate.getParameterCount() == 2) {
+                    target = candidate;
+                    break;
+                }
+            }
+            if (target == null) throw new NoSuchMethodException("onNotificationPosted/2");
+            target.setAccessible(true);
+            module.hook(target).intercept(chain -> {
+                String pkg = "?";
+                try {
+                    pkg = String.valueOf(chain.getArg(0).getClass().getMethod("getPackageName").invoke(chain.getArg(0)));
+                } catch (Throwable ignored) {
+                }
+                long started = android.os.SystemClock.elapsedRealtime();
+                Object result = chain.proceed();
+                WatchDiagnosticModule.guardLog(Log.INFO,
+                        "[linker] outboundPosted pkg=" + pkg + " elapsedMs="
+                                + (android.os.SystemClock.elapsedRealtime() - started), null);
+                return result;
+            });
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] hook-ok onNotificationPosted", null);
+        } catch (Throwable error) {
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook-miss onNotificationPosted", error);
+        }
+    }
+
+    private static boolean configEnabled(Context context, String key) {
+        if (context == null) return false;
+        try {
+            Bundle result = context.getContentResolver().call(BRIDGE, "get_config", null, null);
+            return result != null && result.getBoolean(key, false);
+        } catch (Throwable error) {
+            return false;
+        }
+    }
+}

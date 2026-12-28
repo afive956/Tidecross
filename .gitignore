@@ -1,0 +1,19 @@
+# Do not commit build outputs, fetched binaries, local test keys, logs, or secrets.
+app/build/
+app/dist/
+app/libs/
+app/keys/
+*.log
+*.apk
+*.idsig
+*.keystore
+*.p12
+*.jks
+.env
+*.pat
+*_token*
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+Thumbs.db
