@@ -6,7 +6,7 @@
 
 - 新增可选 Root 守护（默认关闭）：KernelSU/Magisk 授权的 root 脚本每 60 秒检查 OPPO 健康、OPPO 互联进程与模块心跳；进程消失或心跳超过 5 分钟才恢复，通话中延后；不重启手机、不切换蓝牙、不清除数据，无常驻 Java、无 WakeLock。Manifest 新增 `RECEIVE_BOOT_COMPLETED`（第五项权限）与开机/更新接收器。
 - iPhone 自动重连脱离 App 常驻：持久报告队列、异步 Provider 补投、持续退避至恢复或关闭；新增 iPhone 连接记录，首页补回 iPhone 自动重连开关并细分 Apple Watch / iPhone 名称。
-- **保活口径**：常规 Hook 功能不要求汐渡 App 常驻；Apple Watch 连接记录/实况、iPhone 连接状态、通知处理记录与图标包查询仍依赖汐渡接收上报，iPhone 连接记录由持久队列补投。Root 守护是可选 root shell 兜底，启动后不要求汐渡界面常驻，但不能替代 OPPO 健康/互联后台权限；开机/更新后恢复依赖 BootReceiver，强行停止汐渡或禁止自启动可能阻止恢复。
+- **保活口径**：常规 Hook 功能不要求汐渡 App 常驻；Apple Watch 连接记录/实况、iPhone 连接状态、通知处理记录与图标包查询仍依赖汐渡接收上报，iPhone 连接记录由持久队列补投。Root 守护是可选 root shell 兜底，不要求汐渡界面常驻，但强停汐渡可能终止守护；不能替代 OPPO 健康/互联后台权限，开机/更新后恢复依赖 BootReceiver，强行停止或禁止自启动可能阻止恢复。
 - 主机测试 **144/144**；项目签名 APK `Tidecross-v1.2.8.apk` 672,871 字节，SHA-256 `b731e94d3e0f1e8221c14c2eb2cc84fea9f4f592465bb1b8cf68a8ff1f64fb9f`；真机在发布前保持 v1.2.7/37 rootguard4，用于验证 App 内发现新版本。Root 守护进程被杀后自动拉起、心跳超时强重启、BootReceiver / 重启后自动启动与 24 小时功耗待实测。
 
 ## v1.2.7 已交付（2026-12-31 正式发布）
