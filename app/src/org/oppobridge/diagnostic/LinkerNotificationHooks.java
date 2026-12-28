@@ -11,6 +11,8 @@ import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -44,6 +46,8 @@ final class LinkerNotificationHooks {
     private static final ThreadLocal<Boolean> OUTBOUND_MASTER_FORCED = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> OUTBOUND_EXPERIMENT = new ThreadLocal<>();
     private static final Map<String, Bitmap> ICON_CACHE = new HashMap<>();
+    private static volatile Method IOS_APP_NAME_METHOD;
+    private static volatile Object IOS_APP_NAME_INSTANCE;
 
     private LinkerNotificationHooks() {
     }
@@ -51,6 +55,7 @@ final class LinkerNotificationHooks {
     static void install(XposedModule module, ClassLoader cl, String process) {
         try {
             Class<?> owner = Class.forName(MANAGER, false, cl);
+            prepareIosAppNameLookup(cl);
             hookAppEnable(module, owner);
             hookShow(module, owner);
             hookNotificationIcon(module, owner);
@@ -63,6 +68,54 @@ final class LinkerNotificationHooks {
         } catch (Throwable error) {
             WatchDiagnosticModule.guardLog(Log.WARN, "[linker] hook installation failed safely", error);
         }
+    }
+
+    /**
+     * OPPO Linker already owns the localized iPhone app-name list. Remember its lookup method so
+     * event metadata can carry the native name without copying OPPO's resource table. Missing or
+     * changed internals simply leave the name empty; the event and icon/allowlist logic still work.
+     */
+    private static void prepareIosAppNameLookup(ClassLoader cl) {
+        try {
+            Class<?> owner = Class.forName(
+                    "com.oplus.linker.feature.ios.client.utils.IosAppMappingUtil", false, cl);
+            Method method = owner.getDeclaredMethod("getAppNameForIosId", Context.class, String.class);
+            method.setAccessible(true);
+            Object instance = null;
+            if (!Modifier.isStatic(method.getModifiers())) {
+                Field field = owner.getDeclaredField("INSTANCE");
+                field.setAccessible(true);
+                instance = field.get(null);
+                if (instance == null) throw new NoSuchFieldException("IosAppMappingUtil.INSTANCE");
+            }
+            IOS_APP_NAME_INSTANCE = instance;
+            IOS_APP_NAME_METHOD = method;
+            WatchDiagnosticModule.guardLog(Log.INFO, "[linker] app-name lookup ready", null);
+        } catch (Throwable error) {
+            IOS_APP_NAME_METHOD = null;
+            IOS_APP_NAME_INSTANCE = null;
+            WatchDiagnosticModule.guardLog(Log.WARN, "[linker] app-name lookup unavailable", error);
+        }
+    }
+
+    private static String appNameForEvent(Context context, String category, String id) {
+        if (context == null || id == null || id.isEmpty()) return "";
+        try {
+            if ("in".equals(category)) {
+                Method method = IOS_APP_NAME_METHOD;
+                if (method == null) return "";
+                Object value = method.invoke(IOS_APP_NAME_INSTANCE, context, id);
+                return value instanceof String ? (String) value : "";
+            }
+            if ("out".equals(category)) {
+                android.content.pm.ApplicationInfo info =
+                        context.getPackageManager().getApplicationInfo(id, 0);
+                CharSequence label = context.getPackageManager().getApplicationLabel(info);
+                return label == null ? "" : label.toString();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     /** OPPO's master switch lives in Settings.System and is checked before showAncsNotification. */
@@ -102,10 +155,16 @@ final class LinkerNotificationHooks {
             boolean originalEnabled = Boolean.TRUE.equals(original);
             String appId = String.valueOf(chain.getArg(1));
             Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
-            Bundle cfg = getConfig(context);
-            boolean experiment = cfg != null && cfg.getBoolean("notification_unlock", false);
-            boolean only = cfg != null && cfg.getBoolean("inbound_allowlist_only", false);
-            java.util.ArrayList<String> allow = cfg == null ? null : cfg.getStringArrayList("inbound_allow");
+            boolean experiment = configEnabled(context, "notification_unlock");
+            boolean only = configEnabled(context, "inbound_allowlist_only");
+            java.util.Set<String> directAllow = TideModulePrefs.readStringSet("inbound_allow");
+            java.util.ArrayList<String> allow;
+            if (directAllow != null) {
+                allow = new java.util.ArrayList<>(directAllow);
+            } else {
+                Bundle cfg = getConfig(context);
+                allow = cfg == null ? null : cfg.getStringArrayList("inbound_allow");
+            }
             boolean listed = allow != null && allow.contains(appId);
             boolean force = experiment && (!only || listed);
             boolean masterForced = Boolean.TRUE.equals(INBOUND_MASTER_FORCED.get());
@@ -237,10 +296,16 @@ final class LinkerNotificationHooks {
                 boolean originalEnabled = Boolean.TRUE.equals(original);
                 String pkg = String.valueOf(chain.getArg(1));
                 Context context = chain.getArg(0) instanceof Context ? (Context) chain.getArg(0) : null;
-                Bundle cfg = getConfig(context);
-                boolean experiment = cfg != null && cfg.getBoolean("outbound_unlock", false);
-                boolean only = cfg != null && cfg.getBoolean("outbound_allowlist_only", false);
-                java.util.ArrayList<String> allow = cfg == null ? null : cfg.getStringArrayList("outbound_allow");
+                boolean experiment = configEnabled(context, "outbound_unlock");
+                boolean only = configEnabled(context, "outbound_allowlist_only");
+                java.util.Set<String> directAllow = TideModulePrefs.readStringSet("outbound_allow");
+                java.util.ArrayList<String> allow;
+                if (directAllow != null) {
+                    allow = new java.util.ArrayList<>(directAllow);
+                } else {
+                    Bundle cfg = getConfig(context);
+                    allow = cfg == null ? null : cfg.getStringArrayList("outbound_allow");
+                }
                 boolean listed = allow != null && allow.contains(pkg);
                 // Never force OPPO Linker's own internal notifications back through its iPhone agent.
                 // Those include locally displayed ANCS notifications; forcing them would create a loop.
@@ -312,6 +377,8 @@ final class LinkerNotificationHooks {
     }
 
     private static boolean configEnabled(Context context, String key) {
+        Boolean direct = TideModulePrefs.readBoolean(key);
+        if (direct != null) return direct;
         Bundle result = getConfig(context);
         return result != null && result.getBoolean(key, false);
     }
@@ -331,6 +398,8 @@ final class LinkerNotificationHooks {
             data.putString("category", category);
             data.putString("key", key);
             data.putString("status", status);
+            String appName = appNameForEvent(context, category, key);
+            if (!appName.isEmpty()) data.putString("app_name", appName);
             context.getContentResolver().call(BRIDGE, "report_event", null, data);
         } catch (Throwable ignored) {
         }

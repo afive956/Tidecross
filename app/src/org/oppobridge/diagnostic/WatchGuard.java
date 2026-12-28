@@ -7,6 +7,7 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import java.lang.reflect.Method;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -23,6 +24,8 @@ final class WatchGuard {
     static final String TAG = "OPPOWatchBridge";
     static final String AUTHORITY = "org.oppobridge.watchbridge.bridge";
     static final int MAX_ATTEMPTS = 8;
+    /** Changes whenever OPPO Health starts a fresh hook process; its retry counter starts at 0. */
+    static final String RUN_ID = UUID.randomUUID().toString();
 
     private static final Object LOCK = new Object();
     private static volatile Context hostContext;
@@ -43,6 +46,7 @@ final class WatchGuard {
     private static volatile boolean configReadOk = false;
     private static volatile boolean publishDirty = true;
     private static volatile long lastPublishElapsed = 0L;
+    private static volatile long lastPublishErrorElapsed = 0L;
     private static volatile boolean started = false;
     private static volatile boolean configRequested = false;
 
@@ -96,6 +100,12 @@ final class WatchGuard {
 
     private static void readConfig() {
         configReadAt = SystemClock.elapsedRealtime();
+        Boolean direct = TideModulePrefs.readBoolean("auto_reconnect");
+        if (direct != null) {
+            autoReconnect = direct;
+            configReadOk = true;
+            return;
+        }
         if (hostContext == null) return;
         try {
             Bundle result = hostContext.getContentResolver().call(
@@ -123,11 +133,16 @@ final class WatchGuard {
             data.putLong("updated_at", System.currentTimeMillis());
             data.putInt("attempts", attempts);
             data.putLong("retry_dispatched", retryDispatched);
+            data.putString("retry_run_id", RUN_ID);
             data.putBoolean("auto_reconnect", autoReconnect);
             ctx.getContentResolver().call(Uri.parse("content://" + AUTHORITY), "report_state", null, data);
             publishDirty = false;
         } catch (Throwable error) {
-            if (lastPublishElapsed == 0L) logW("[guard] state provider unavailable: " + error, null);
+            long now = SystemClock.elapsedRealtime();
+            if (lastPublishErrorElapsed == 0L || now - lastPublishErrorElapsed > 300000L) {
+                lastPublishErrorElapsed = now;
+                logW("[guard] state provider unavailable: " + error, null);
+            }
         }
         lastPublishElapsed = SystemClock.elapsedRealtime();
     }

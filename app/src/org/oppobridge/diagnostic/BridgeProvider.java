@@ -149,6 +149,8 @@ public final class BridgeProvider extends ContentProvider {
                         long oldRetry = p.getLong("retry_dispatched", 0L);
                         long newRetry = extras.getLong("retry_dispatched", 0L);
                         long totalRetry = p.getLong("total_retries", 0L);
+                        String oldRunId = p.getString("retry_run_id", "");
+                        String newRunId = extras.getString("retry_run_id", "");
                         SharedPreferences.Editor editor = p.edit()
                                 .putString("state", newState)
                                 .putString("reason", reason)
@@ -157,13 +159,22 @@ public final class BridgeProvider extends ContentProvider {
                                 .putLong("updated_at", extras.getLong("updated_at", 0L))
                                 .putInt("attempts", extras.getInt("attempts", 0))
                                 .putLong("retry_dispatched", newRetry);
-                        if (newRetry > oldRetry) {
-                            long delta = newRetry - oldRetry;
-                            totalRetry += delta;
-                            for (long n = 0; n < delta; n++) {
-                                appendEventLocked(p, "watch", "retry", "重新连接 Apple Watch",
-                                        "第 " + totalRetry + " 次自动重连", true);
-                            }
+                        // retry_dispatched lives in the OPPO Health hook process and restarts at zero
+                        // whenever that process restarts. A per-process run id tells that apart from a
+                        // simple missed increment so retries are neither dropped nor numbered twice.
+                        long retryDelta = 0L;
+                        if (newRunId != null && !newRunId.isEmpty() && !newRunId.equals(oldRunId)) {
+                            retryDelta = Math.max(0L, newRetry);
+                            editor.putString("retry_run_id", newRunId);
+                        } else if (newRetry > oldRetry) {
+                            retryDelta = newRetry - oldRetry;
+                        } else if (newRetry < oldRetry) {
+                            retryDelta = Math.max(0L, newRetry);
+                        }
+                        for (long n = 0; n < retryDelta; n++) {
+                            totalRetry++;
+                            appendEventLocked(p, "watch", "retry", "重新连接 Apple Watch",
+                                    "第 " + totalRetry + " 次自动重连", true);
                         }
                         editor.putLong("total_retries", totalRetry);
                         if (!newState.equals(oldState)) {
@@ -200,6 +211,11 @@ public final class BridgeProvider extends ContentProvider {
                     String key = extras.getString("key", "");
                     String status = extras.getString("status", "blocked");
                     String detail = extras.getString("detail", "");
+                    // Display-name metadata is separate from the stable raw app ID used by rules.
+                    String appName = extras.getString("app_name", "");
+                    if (appName != null && !appName.isEmpty()) {
+                        TideAppNames.remember(getContext(), key, appName);
+                    }
                     synchronized (LOCK) {
                         SharedPreferences p = prefs();
                         boolean forced = "forced".equals(status);

@@ -35,7 +35,7 @@ final class WatchLiveNotifier {
 
     static final String SHORT_TEXT = "恢复中";
     static final String SHORT_TEXT_DISCONNECTED = "已断开";
-    static final long TIMEOUT_MS = 45000L;
+    static final long TIMEOUT_MS = 300000L;
     private static final long HEARTBEAT_TOUCH_MS = 10000L;
 
     private WatchLiveNotifier() {
@@ -86,12 +86,9 @@ final class WatchLiveNotifier {
         long elapsed = SystemClock.elapsedRealtime();
         long lastPost = p.getLong(PREF_LAST_POST, 0L);
         boolean active = NativeLiveNotifications.hasActive(context, ID);
-        if (lastPost > 0L && !active) {
-            // Removed outside our own cancel path (swipe away, timeout, Force Stop, etc.).
-            // Suppress this session instead of fighting the user by reposting.
-            p.edit().putLong(PREF_DISMISSED_SESSION, session).apply();
-            return;
-        }
+        // Only an explicit deleteIntent records a user dismissal. A missing notification can also
+        // mean the app process was reclaimed or the system removed it; the next real heartbeat is
+        // allowed to repost it for the same still-active disconnect episode.
 
         boolean pairingRejected = reason != null && reason.startsWith("pairing_rejected");
         String signature = state + ":" + attempts + ":" + autoReconnect + ":" + pairingRejected;

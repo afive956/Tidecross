@@ -52,6 +52,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -63,8 +64,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.2.0";
-    private static final int BUILD_NUMBER = 29;
+    private static final String VERSION_LABEL = "v1.2.2";
+    private static final int BUILD_NUMBER = 32;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -81,6 +82,8 @@ public final class DiagnosticActivity extends Activity {
     private static final String PREF_REDUCE_EFFECTS = "reduce_effects";
     private static final String PREF_ONBOARDING = "onboarding_seen_v101";
     private static final String GITHUB_URL = "https://github.com/afive956/Tidecross";
+    private static final String INBOUND_LABEL_PREFIX = "iPhone 通知：";
+    private static final String OUTBOUND_LABEL_PREFIX = "本机通知 → iPhone：";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.getDefault());
@@ -118,6 +121,8 @@ public final class DiagnosticActivity extends Activity {
     private final Set<String> expandedSections = new HashSet<>();
     private int versionTapCount;
     private long versionTapStartedAt;
+    private boolean updateCheckInFlight;
+    private TideUpdateChecker.Result updateResult;
 
     private LinearLayout heroCard;
     private TextView heroStatus;
@@ -450,6 +455,7 @@ public final class DiagnosticActivity extends Activity {
         }
         buildNav();
         TideVisuals.flattenButtons(content);
+        requestAppNameLookup(s);
         final int restore = oldY;
         scroll.post(() -> {
             scroll.scrollTo(0, restore);
@@ -550,6 +556,16 @@ public final class DiagnosticActivity extends Activity {
         addInfoRow(summary, "当前状态", stateLine, "CONNECTED".equals(s.state) ? green : orange);
         addDivider(summary);
         addInfoRow(summary, "本轮重试次数", s.attempts + " / " + WatchGuard.MAX_ATTEMPTS, s.attempts == 0 ? sub : orange);
+        addDivider(summary);
+        long nowMs = System.currentTimeMillis();
+        boolean freshReport = s.updatedAt > 0L && nowMs - s.updatedAt < 120000L;
+        addInfoRow(summary, "最近上报", s.updatedAt > 0L ? ago(Math.max(0L, nowMs - s.updatedAt)) : "尚未上报",
+                freshReport ? green : orange);
+        if (s.updatedAt > 0L && !freshReport) {
+            TextView stale = textView("自动重连仍在 OPPO 健康里运行，但记录和流体云要靠汐渡 App 进程接收上报。超过 2 分钟没有新上报，通常是汐渡被系统清理或强行停止：打开一次汐渡，并在应用信息里允许自启动、后台运行。", 12, orange, false);
+            stale.setLineSpacing(0f, 1.22f);
+            summary.addView(stale, margins(2, 8, 2, 4));
+        }
         content.addView(summary);
 
         addSpace(20);
@@ -634,6 +650,9 @@ public final class DiagnosticActivity extends Activity {
         stats.addView(statTile(String.valueOf(s.totalRecoveries), "恢复成功", green), weighted(1f, 4, 0));
         stats.addView(statTile(String.valueOf(s.totalDisconnects), "检测断开", red), weighted(1f, 4, 0));
         content.addView(stats);
+        TextView statsNote = textView("「自动重连」是汐渡请求 OPPO 健康重试的次数；「恢复成功」是断开后重新连上的次数（含 OPPO 自己恢复），一次恢复可能经历多次重试。下方只显示最近 24 条连接记录，累计数字不受列表长度影响。", 12, sub, false);
+        statsNote.setLineSpacing(0f, 1.2f);
+        content.addView(statsNote, margins(2, 8, 2, 0));
 
         addSpace(20);
         addLabel("连接记录");
@@ -797,7 +816,7 @@ public final class DiagnosticActivity extends Activity {
                 StringBuilder imported = new StringBuilder("已导入的标识：");
                 for (int i = 0; i < ids.size() && i < 16; i++) {
                     if (i > 0) imported.append("、");
-                    imported.append(ids.get(i));
+                    imported.append(appDisplayWithId(ids.get(i), true));
                 }
                 if (ids.size() > 16) imported.append(" 等");
                 TextView importedView = textView(imported.toString(), 11, sub, false);
@@ -806,7 +825,7 @@ public final class DiagnosticActivity extends Activity {
             }
             Map<String, Integer> observed = observedApps(s, true);
             if (!observed.isEmpty()) {
-                StringBuilder sb = new StringBuilder("最近看到的 iPhone 应用标识：");
+                StringBuilder sb = new StringBuilder("最近看到的 iPhone 应用：");
                 int i = 0;
                 for (String id : observed.keySet()) {
                     if (i >= 8) {
@@ -814,7 +833,7 @@ public final class DiagnosticActivity extends Activity {
                         break;
                     }
                     if (i > 0) sb.append("、");
-                    sb.append(id);
+                    sb.append(appDisplayWithId(id, true));
                     i++;
                 }
                 TextView idsView = textView(sb.toString(), 11, sub, false);
@@ -1298,6 +1317,9 @@ public final class DiagnosticActivity extends Activity {
         } else if (WatchLiveNotifier.isCurrentSessionDismissed(this)) {
             state = "这一轮断开实况已被你划掉，本轮不会反复弹出；下次真的断开重连再提示。";
             stateColor = orange;
+        } else if (s.updatedAt > 0L && System.currentTimeMillis() - s.updatedAt >= 120000L) {
+            state = "最近一次状态上报已超过 2 分钟，实况可能没有刷新。多数情况是汐渡被系统清理或强行停止了：打开一次汐渡，并在应用信息里允许自启动、后台运行。";
+            stateColor = orange;
         } else if ("CONNECTED".equals(s.state)) {
             state = "开关已开启，手表当前已连接，正在待机。真的断开时会显示「已断开」，自动重连期间显示「恢复中」。";
             stateColor = green;
@@ -1524,7 +1546,7 @@ public final class DiagnosticActivity extends Activity {
             if (!observed.containsKey(saved)) observed.put(saved, 0);
         }
         if (observed.isEmpty()) {
-            emptyState(c, "还没有记录到应用。打开上面的通知开关，收到一次通知后这里会出现应用名。");
+            emptyState(c, "还没有记录到应用。打开上面的通知开关，收到一次通知后这里会出现应用名称和标识。");
         } else {
             String sectionKey = inbound ? "allow_in" : "allow_out";
             boolean expanded = isExpanded(sectionKey);
@@ -1541,11 +1563,16 @@ public final class DiagnosticActivity extends Activity {
                 row.setPadding(dp(1), dp(8), dp(1), dp(8));
                 LinearLayout texts = new LinearLayout(this);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                TextView key = textView(entry.getKey(), 14, text, true);
+                String rawId = entry.getKey();
+                String shownName = appDisplayName(rawId, inbound);
+                TextView key = textView(shownName, 14, text, true);
                 key.setMaxLines(1);
                 key.setEllipsize(TextUtils.TruncateAt.END);
                 texts.addView(key);
-                TextView count = textView(entry.getValue() == 0 ? "已选中 · 最近没有新通知" : "已看到 " + entry.getValue() + " 次", 12, sub, false);
+                String countText = entry.getValue() == 0
+                        ? "已选中 · 最近没有新通知" : "已看到 " + entry.getValue() + " 次";
+                if (!shownName.equals(rawId)) countText = rawId + " · " + countText;
+                TextView count = textView(countText, 12, sub, false);
                 texts.addView(count, margins(0, 3, 0, 0));
                 row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 Switch sw = new Switch(this);
@@ -1571,7 +1598,7 @@ public final class DiagnosticActivity extends Activity {
 
     private Map<String, Integer> observedApps(Snapshot s, boolean inbound) {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        String prefix = inbound ? "iPhone 通知：" : "本机通知 → iPhone：";
+        String prefix = inbound ? INBOUND_LABEL_PREFIX : OUTBOUND_LABEL_PREFIX;
         List<Event> source = events(s, inbound ? "in" : "out", 120);
         for (Event e : source) {
             if (!e.label.startsWith(prefix)) continue;
@@ -1860,6 +1887,10 @@ public final class DiagnosticActivity extends Activity {
         content.addView(appearanceCard());
 
         addSpace(20);
+        addLabel("应用名称");
+        content.addView(appNamesCard());
+
+        addSpace(20);
         addLabel("本机记录");
         LinearLayout data = card();
         addInfoRow(data, "最近记录", s.events.length() + " / 120 条", text);
@@ -1879,6 +1910,10 @@ public final class DiagnosticActivity extends Activity {
         rp.topMargin = dp(14);
         data.addView(reset, rp);
         content.addView(data);
+
+        addSpace(20);
+        addLabel("检查更新");
+        content.addView(updateCard());
 
         addSpace(20);
         addLabel("应用信息");
@@ -2010,16 +2045,157 @@ public final class DiagnosticActivity extends Activity {
         addSpace(20);
         LinearLayout about = card();
         about.addView(textView("关于汐渡 Tidecross", 16, text, true), margins(0, 9, 0, 0));
-        TextView body = textView("汐渡 Tidecross 是独立的 ColorOS 工具，非 OPPO、Apple 或小米官方产品。Apple Watch 守护和通知功能复用 OPPO 健康/OPPO 互联自己的连接和发送路径，只调整本地判断。\n\n界面、图标与汐光玻璃为自绘；本项目为独立实现，不包含其他项目的代码或资源。自有代码以 GPL-3.0-only 发布。", 13, sub, false);
+        TextView body = textView("汐渡 Tidecross 是独立的 ColorOS 工具，非 OPPO、Apple 或小米官方产品。Apple Watch 守护和通知功能复用 OPPO 健康/OPPO 互联自己的连接和发送路径，只调整本地判断。\n\n界面、图标与汐光玻璃为自绘；本项目为独立实现，不包含其他项目的代码或资源。自有代码以 GPL-3.0-only 发布。联网只用于补全应用名称和手动检查更新，不发送通知文字、号码或账号。", 13, sub, false);
         body.setLineSpacing(0f, 1.25f);
         about.addView(body, margins(0, 10, 0, 0));
         about.setPadding(dp(18), dp(9), dp(18), dp(17));
         content.addView(about);
 
-        TextView foot = textView("汐渡 Tidecross · 本地优先，无网络权限", 12, sub, false);
+        TextView foot = textView("汐渡 Tidecross · 本地优先，按需联网", 12, sub, false);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(0f, 1.25f);
         content.addView(foot, margins(0, 20, 0, 0));
+    }
+
+    private LinearLayout appNamesCard() {
+        LinearLayout c = card();
+        final boolean enabled = TideAppNames.isOnlineLookupEnabled(this);
+        c.addView(switchRow("联网补全应用名称",
+                "开启后，只把缺少名称的 iPhone 应用 Bundle ID 发给 Apple 公共查询接口；不发送通知文字、号码、账号或设备标识。结果缓存在本机。",
+                enabled, (buttonView, checked) -> {
+                    if (updatingSwitch) return;
+                    TideAppNames.setOnlineLookupEnabled(this, checked);
+                    renderCurrent(true);
+                }));
+        addDivider(c);
+        String state = enabled
+                ? "本机已缓存 " + TideAppNames.cachedCount(this) + " 个应用名称。OPPO 自己提供的名称优先，查不到的继续显示原始标识。"
+                : "联网补全已关闭，不再发起新查询；已缓存的名称仍会显示，其余显示 OPPO 提供的名称或原始标识。";
+        TextView status = textView(state, 12, sub, false);
+        status.setLineSpacing(0f, 1.2f);
+        c.addView(status, margins(2, 10, 2, 8));
+        return c;
+    }
+
+    private LinearLayout updateCard() {
+        LinearLayout c = card();
+        addInfoRow(c, "当前版本", VERSION_LABEL + " · build " + BUILD_NUMBER, text);
+        addDivider(c);
+        TextView desc = textView("只在你点按时访问 GitHub 官方 API，检查最新 Release。发现新版本后打开 GitHub 发布页，由系统浏览器下载；不会自动下载、静默安装或使用第三方转发服务。", 12, sub, false);
+        desc.setLineSpacing(0f, 1.2f);
+        c.addView(desc, margins(2, 10, 2, 0));
+
+        String state;
+        int stateColor = sub;
+        if (updateCheckInFlight) {
+            state = "正在检查最新版本…";
+        } else if (updateResult == null) {
+            state = "尚未检查。也可以直接打开发布页手动查看。";
+        } else if (!updateResult.ok) {
+            state = updateResult.message;
+            stateColor = orange;
+        } else if (updateResult.available) {
+            state = "发现新版本 " + updateResult.tag + "。请打开 GitHub 发布页下载，并由系统完成安装确认。";
+            stateColor = accent;
+        } else if (TideUpdateChecker.compareVersions(updateResult.tag, VERSION_LABEL) < 0) {
+            state = "GitHub 最新发布为 " + updateResult.tag + "；当前版本 " + VERSION_LABEL + " 不低于它。";
+            stateColor = green;
+        } else {
+            state = "已是最新版本（" + updateResult.tag + "）。";
+            stateColor = green;
+        }
+        TextView status = textView(state, 12, stateColor, false);
+        status.setLineSpacing(0f, 1.2f);
+        c.addView(status, margins(2, 10, 2, 0));
+
+        Button check = new Button(this);
+        check.setText(updateCheckInFlight ? "正在检查…"
+                : (updateResult != null && updateResult.ok && !updateResult.available ? "重新检查" : "检查更新"));
+        check.setTextSize(14);
+        check.setTextColor(accent);
+        check.setAllCaps(false);
+        check.setBackground(rounded(accentSoft, 16));
+        check.setEnabled(!updateCheckInFlight);
+        check.setAlpha(updateCheckInFlight ? 0.6f : 1f);
+        check.setOnClickListener(v -> checkForUpdates());
+        LinearLayout.LayoutParams checkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        checkLp.topMargin = dp(12);
+        c.addView(check, checkLp);
+
+        if (!updateCheckInFlight && updateResult != null && (!updateResult.ok || updateResult.available)) {
+            final String target = updateResult.ok && updateResult.available
+                    ? updateResult.htmlUrl : TideUpdateChecker.RELEASES_PAGE;
+            Button releases = new Button(this);
+            releases.setText("打开发布页");
+            releases.setTextSize(14);
+            releases.setTextColor(text);
+            releases.setAllCaps(false);
+            releases.setBackground(rounded(surfaceAlt, 16));
+            releases.setOnClickListener(v -> openExternalUrl(target));
+            LinearLayout.LayoutParams releasesLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+            releasesLp.topMargin = dp(8);
+            c.addView(releases, releasesLp);
+        }
+        c.setPadding(dp(18), dp(9), dp(18), dp(14));
+        return c;
+    }
+
+    private void checkForUpdates() {
+        if (updateCheckInFlight) return;
+        updateCheckInFlight = true;
+        updateResult = null;
+        renderCurrent(true);
+        TideUpdateChecker.checkAsync(VERSION_LABEL, result -> runOnUiThread(() -> {
+            updateCheckInFlight = false;
+            updateResult = result;
+            if (!isFinishing() && !isDestroyed()) renderCurrent(true);
+        }));
+    }
+
+    private void requestAppNameLookup(Snapshot s) {
+        if (s == null || !TideAppNames.isOnlineLookupEnabled(this)) return;
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (Event event : events(s, "notification", 120)) {
+            if (event.label != null && event.label.startsWith(INBOUND_LABEL_PREFIX)) {
+                String id = event.label.substring(INBOUND_LABEL_PREFIX.length());
+                if (!id.isEmpty()) ids.add(id);
+            }
+        }
+        ids.addAll(s.inboundAllow);
+        ids.addAll(TideIconPack.listIds(this));
+        if (ids.isEmpty()) return;
+        TideAppNames.resolveMissingAsync(this, ids, () -> {
+            if (!isFinishing() && !isDestroyed()) renderCurrent(true);
+        });
+    }
+
+    private String appDisplayName(String id, boolean inbound) {
+        if (id == null) return "";
+        String name = inbound ? TideAppNames.nameFor(this, id) : TideAppNames.localName(this, id);
+        return name == null || name.isEmpty() ? id : name;
+    }
+
+    private String appDisplayWithId(String id, boolean inbound) {
+        if (id == null) return "";
+        String name = appDisplayName(id, inbound);
+        return name.equals(id) ? id : name + "（" + id + "）";
+    }
+
+    private String eventDisplayLabel(Event event) {
+        String label = event == null || event.label == null ? "" : event.label;
+        if (label.startsWith(INBOUND_LABEL_PREFIX)) {
+            String id = label.substring(INBOUND_LABEL_PREFIX.length());
+            String name = TideAppNames.nameFor(this, id);
+            return name.isEmpty() ? label : INBOUND_LABEL_PREFIX + name;
+        }
+        if (label.startsWith(OUTBOUND_LABEL_PREFIX)) {
+            String id = label.substring(OUTBOUND_LABEL_PREFIX.length());
+            String name = TideAppNames.localName(this, id);
+            return name.isEmpty() ? label : OUTBOUND_LABEL_PREFIX + name;
+        }
+        return label;
     }
 
     private void openExternalUrl(String url) {
@@ -2214,7 +2390,7 @@ public final class DiagnosticActivity extends Activity {
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             tlp.leftMargin = dp(11);
             row.addView(texts, tlp);
-            TextView title = textView(e.label, 14, text, true);
+            TextView title = textView(eventDisplayLabel(e), 14, text, true);
             title.setMaxLines(1);
             title.setEllipsize(TextUtils.TruncateAt.END);
             texts.addView(title);
