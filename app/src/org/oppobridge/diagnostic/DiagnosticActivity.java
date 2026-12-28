@@ -7,6 +7,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -24,6 +26,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -59,8 +62,8 @@ import java.util.Set;
  * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v1.0.1";
-    private static final int BUILD_NUMBER = 27;
+    private static final String VERSION_LABEL = "v1.1.0";
+    private static final int BUILD_NUMBER = 28;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
     private static final String PROBE_CHANNEL = "tidecross_local_probe";
@@ -100,6 +103,7 @@ public final class DiagnosticActivity extends Activity {
     private boolean shownWatchLive, shownRecoveryActive, shownRecoveryPromoted, shownRecoveryDismissed;
     private long shownArchiveRevision = -1;
     private boolean shownArchiveEnabled, shownArchiveAccess;
+    private boolean shownNotifyAllowed, shownHookFresh;
     private boolean platformBackdropBlur;
     private TideVisuals.Backdrop backdropView;
     private TideVisuals.GlassDrawable dockGlass;
@@ -143,7 +147,9 @@ public final class DiagnosticActivity extends Activity {
                         || NativeLiveNotifications.canPostPromoted(activity) != shownCanPromote
                         || NativeLiveNotifications.isPlatformCapable() != shownPlatformCapable
                         || archiveRevision != shownArchiveRevision || archiveEnabled != shownArchiveEnabled
-                        || archiveAccess != shownArchiveAccess) {
+                        || archiveAccess != shownArchiveAccess
+                        || (!notificationPermissionMissing()) != shownNotifyAllowed
+                        || isGuardFresh(s) != shownHookFresh) {
                     renderCurrent(true);
                 } else {
                     applyHero(s);
@@ -434,6 +440,8 @@ public final class DiagnosticActivity extends Activity {
         shownArchiveRevision = TideContentArchive.revision(this);
         shownArchiveEnabled = TideContentArchive.isEnabled(this);
         shownArchiveAccess = TideContentArchive.hasListenerAccess(this);
+        shownNotifyAllowed = !notificationPermissionMissing();
+        shownHookFresh = isGuardFresh(s);
 
         addHeader();
         switch (currentTab) {
@@ -561,7 +569,7 @@ public final class DiagnosticActivity extends Activity {
         c.addView(name);
         TextView value = textView(enabled ? (outbound ? "仅选定应用" : "全部普通通知") : "按 OPPO 默认规则", 19, text, true);
         c.addView(value, margins(0, 8, 0, 0));
-        TextView detail = textView(enabled ? ("已处理 " + allowed + " · 绕过拦截 " + forced) : "未开启（按默认规则）", 12, sub, false);
+        TextView detail = textView(enabled ? ("已处理 " + allowed + " · 强制放行 " + forced) : "未开启（按默认规则）", 12, sub, false);
         c.addView(detail, margins(0, 5, 0, 0));
         return c;
     }
@@ -1375,7 +1383,187 @@ public final class DiagnosticActivity extends Activity {
 
     // ------------------------------------------------------------------ settings
 
+    private boolean isGuardFresh(Snapshot s) {
+        return s != null && s.updatedAt > 0L
+                && System.currentTimeMillis() - s.updatedAt < 30000L;
+    }
+
+    private LinearLayout healthCheckCard(Snapshot s) {
+        LinearLayout c = card();
+        final boolean fresh = isGuardFresh(s);
+        addCheckRow(c, "手表守护", fresh ? "正在工作" : "未收到状态",
+                fresh ? green : orange, fresh ? null : "打开 OPPO 健康", () -> {
+                    try {
+                        Intent launch = getPackageManager().getLaunchIntentForPackage("com.heytap.health");
+                        if (launch != null) startActivity(launch);
+                    } catch (Throwable ignored) {
+                    }
+                });
+        addDivider(c);
+        final boolean notifyAllowed = !notificationPermissionMissing();
+        addCheckRow(c, "通知权限", notifyAllowed ? "已允许" : "未允许",
+                notifyAllowed ? green : orange, notifyAllowed ? null : "去设置",
+                notifyAllowed ? null : () -> openSelfNotificationSettings());
+        addDivider(c);
+        final boolean liveCapable = NativeLiveNotifications.isPlatformCapable();
+        final boolean liveAllowed = liveCapable && NativeLiveNotifications.canPostPromoted(this);
+        addCheckRow(c, "恢复提示显示权限",
+                !liveCapable ? "当前系统不支持" : (liveAllowed ? "已允许" : "未允许"),
+                !liveCapable ? sub : (liveAllowed ? green : orange),
+                liveCapable && !liveAllowed ? "去开启" : null, () -> {
+                    if (!NativeLiveNotifications.openPromotionSettings(this)) {
+                        android.widget.Toast.makeText(this,
+                                "系统没有可用的设置入口，请在应用通知设置里手动允许",
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                });
+        addDivider(c);
+        final boolean archiveEnabled = TideContentArchive.isEnabled(this);
+        final boolean archiveAccess = TideContentArchive.hasListenerAccess(this);
+        addCheckRow(c, "通知内容历史",
+                !archiveEnabled ? "未开启（可选）" : (archiveAccess ? "已授权" : "未授权"),
+                !archiveEnabled ? sub : (archiveAccess ? green : orange),
+                archiveEnabled && !archiveAccess ? "去授权" : null,
+                archiveEnabled && !archiveAccess
+                        ? () -> TideContentArchive.openListenerAccessSettings(this) : null);
+        if (!fresh) {
+            addDivider(c);
+            TextView hint = textView("还没收到手表状态：请确认 LSPosed 已启用汐渡并勾选 OPPO 健康，然后打开一次 OPPO 健康。",
+                    12, orange, false);
+            hint.setLineSpacing(0f, 1.2f);
+            c.addView(hint, margins(2, 11, 2, 4));
+        }
+        return c;
+    }
+
+    private void addCheckRow(LinearLayout parent, String title, String state, int stateColor,
+                             String action, Runnable onAction) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(1), dp(11), dp(1), dp(11));
+        View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(stateColor);
+        dot.setBackground(dotBg);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        TextView name = textView(title, 14, text, false);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.leftMargin = dp(10);
+        row.addView(name, nlp);
+        row.addView(textView(state, 12, stateColor, false));
+        if (action != null && onAction != null) {
+            Button button = new Button(this);
+            button.setText(action);
+            button.setTextSize(12);
+            button.setTextColor(accent);
+            button.setAllCaps(false);
+            button.setBackground(rounded(accentSoft, 14));
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setMinHeight(0);
+            button.setMinimumHeight(0);
+            button.setIncludeFontPadding(false);
+            button.setPadding(dp(10), 0, dp(10), 0);
+            button.setOnClickListener(v -> onAction.run());
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+            blp.leftMargin = dp(8);
+            row.addView(button, blp);
+        }
+        parent.addView(row);
+    }
+
+    private void openSelfNotificationSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (Throwable ignored) {
+            android.widget.Toast.makeText(this, "无法打开系统通知设置", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openAppInfo(String packageName) {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + packageName)));
+        } catch (Throwable ignored) {
+            android.widget.Toast.makeText(this, "无法打开应用信息", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String installedVersion(String packageName) {
+        try {
+            String version = getPackageManager().getPackageInfo(packageName, 0).versionName;
+            return TextUtils.isEmpty(version) ? "未知" : version;
+        } catch (Throwable error) {
+            return "未安装";
+        }
+    }
+
+    private String friendlyState(String state) {
+        if ("CONNECTED".equals(state)) return "已连接";
+        if ("DISCONNECTED".equals(state)) return "已断开";
+        if ("CONNECTING".equals(state)) return "连接中";
+        return "尚未连接";
+    }
+
+    private String environmentInfo(Snapshot s) {
+        boolean capable = NativeLiveNotifications.isPlatformCapable();
+        boolean allowed = capable && NativeLiveNotifications.canPostPromoted(this);
+        boolean archiveEnabled = TideContentArchive.isEnabled(this);
+        StringBuilder b = new StringBuilder();
+        b.append("汐渡 ").append(VERSION_LABEL).append("（build ").append(BUILD_NUMBER).append("）\n");
+        b.append("设备：").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n');
+        b.append("系统：Android ").append(Build.VERSION.RELEASE)
+                .append("（API ").append(Build.VERSION.SDK_INT).append("）\n");
+        b.append("系统版本：").append(Build.DISPLAY).append('\n');
+        b.append("OPPO 健康：").append(installedVersion("com.heytap.health")).append('\n');
+        b.append("OPPO 互联：").append(installedVersion("com.oplus.linker")).append('\n');
+        b.append("LSPosed 守护上报：").append(isGuardFresh(s) ? "正常" : "未收到").append('\n');
+        b.append("手表状态：").append(friendlyState(s.state)).append('\n');
+        b.append("自动重连：").append(s.autoReconnect ? "开" : "关").append('\n');
+        b.append("接收 iPhone 通知：").append(s.inbound ? "开" : "关").append('\n');
+        b.append("发送 OPPO 通知到 iPhone：").append(s.outbound ? "开" : "关").append('\n');
+        b.append("实时活动：").append(!capable ? "系统不支持"
+                : (allowed ? "支持 · 已允许" : "支持 · 未允许")).append('\n');
+        b.append("通知内容历史：").append(!archiveEnabled ? "未开启"
+                : "已开启 · 通知使用权" + (TideContentArchive.hasListenerAccess(this) ? "已授权" : "未授权")).append('\n');
+        b.append("通知权限：").append(notificationPermissionMissing() ? "未允许" : "已允许");
+        return b.toString();
+    }
+
+    private void showEnvironmentInfo(Snapshot s) {
+        final String info = environmentInfo(s);
+        TextView body = textView(info, 13, text, false);
+        body.setLineSpacing(0f, 1.28f);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(24), dp(8), dp(24), 0);
+        ScrollView bodyScroll = new ScrollView(this);
+        bodyScroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle("环境信息（反馈用）")
+                .setView(bodyScroll)
+                .setNegativeButton("关闭", null)
+                .setPositiveButton("复制", (dialog, which) -> {
+                    try {
+                        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                        if (clipboard != null) {
+                            clipboard.setPrimaryClip(ClipData.newPlainText("汐渡环境信息", info));
+                            android.widget.Toast.makeText(this, "已复制环境信息", android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                    } catch (Throwable ignored) {
+                        android.widget.Toast.makeText(this, "复制失败，可长按文字手动选择", android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
+    }
+
     private void buildSettings(Snapshot s) {
+        addLabel("运行检查");
+        content.addView(healthCheckCard(s));
+
+        addSpace(20);
         addLabel("本机记录");
         LinearLayout data = card();
         addInfoRow(data, "最近记录", s.events.length() + " / 120 条", text);
@@ -1410,6 +1598,18 @@ public final class DiagnosticActivity extends Activity {
         addInfoRow(info, "LSPosed 需启用：OPPO 互联", "com.oplus.linker", text);
         addDivider(info);
         addInfoRow(info, "外观", "汐光玻璃 · 跟随系统深浅色", text);
+        addDivider(info);
+        Button env = new Button(this);
+        env.setText("查看环境信息（反馈用）");
+        env.setTextSize(14);
+        env.setTextColor(accent);
+        env.setAllCaps(false);
+        env.setBackground(rounded(accentSoft, 16));
+        env.setOnClickListener(v -> showEnvironmentInfo(s));
+        LinearLayout.LayoutParams envLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        envLp.topMargin = dp(12);
+        envLp.bottomMargin = dp(3);
+        info.addView(env, envLp);
         content.addView(info);
 
         Button open = new Button(this);
@@ -1431,6 +1631,31 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         op.topMargin = dp(20);
         content.addView(open, op);
+
+        LinearLayout appEntries = new LinearLayout(this);
+        appEntries.setOrientation(LinearLayout.HORIZONTAL);
+        Button healthInfo = new Button(this);
+        healthInfo.setText("OPPO 健康应用信息");
+        healthInfo.setTextSize(14);
+        healthInfo.setTextColor(text);
+        healthInfo.setAllCaps(false);
+        healthInfo.setBackground(rounded(surfaceAlt, 16));
+        healthInfo.setOnClickListener(v -> openAppInfo("com.heytap.health"));
+        Button linkerInfo = new Button(this);
+        linkerInfo.setText("OPPO 互联应用信息");
+        linkerInfo.setTextSize(14);
+        linkerInfo.setTextColor(text);
+        linkerInfo.setAllCaps(false);
+        linkerInfo.setBackground(rounded(surfaceAlt, 16));
+        linkerInfo.setOnClickListener(v -> openAppInfo("com.oplus.linker"));
+        appEntries.addView(healthInfo, weighted(1f, 0, 4));
+        appEntries.addView(linkerInfo, weighted(1f, 4, 0));
+        LinearLayout.LayoutParams entriesLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        entriesLp.topMargin = dp(10);
+        content.addView(appEntries, entriesLp);
+        TextView entriesHint = textView("在应用信息里可以设置后台运行、省电管理和自启动；不同 ColorOS 版本的菜单名称可能不同。", 12, sub, false);
+        entriesHint.setLineSpacing(0f, 1.2f);
+        content.addView(entriesHint, margins(4, 9, 4, 0));
 
         addSpace(20);
         addLabel("教程");
@@ -1685,12 +1910,39 @@ public final class DiagnosticActivity extends Activity {
             e.label = o.optString("label", "");
             e.detail = o.optString("detail", "");
             e.forced = o.optBoolean("forced", false);
+            e.label = legacyLabel(e.label);
+            e.detail = legacyDetail(e.detail);
             if ("notification".equals(category)) {
                 if (!"in".equals(e.category) && !"out".equals(e.category)) continue;
             } else if (category != null && !category.equals(e.category)) continue;
             result.add(e);
         }
         return result;
+    }
+
+    /** Old entries stored technical wording; show them in the same plain language without rewriting data. */
+    private String legacyLabel(String label) {
+        return "调用 OPPO 原生重连".equals(label) ? "重新连接 Apple Watch" : label;
+    }
+
+    private String legacyDetail(String detail) {
+        if (TextUtils.isEmpty(detail)) return "";
+        String[][] pairs = {
+                {"已绕过 OPPO 本地拦截并展示", "已放行并显示"},
+                {"OPPO 原生允许", "按 OPPO 默认规则放行"},
+                {"被 OPPO 拦截", "被 OPPO 默认规则拦截"},
+                {"已绕过本机名单拦截并交给 OPPO 代理", "已放行，交给 OPPO 发送"},
+                {"OPPO 代理已接收", "OPPO 已接收发送请求"},
+                {"本机名单拦截", "被应用名单拦截"}
+        };
+        for (String[] pair : pairs) {
+            if (detail.equals(pair[0])) return pair[1];
+            if (detail.startsWith(pair[0] + " · ")) return pair[1] + detail.substring(pair[0].length());
+        }
+        if (detail.startsWith("第 ") && detail.contains(" 次累计原生重试")) {
+            return detail.replace(" 次累计原生重试", " 次自动重连");
+        }
+        return detail;
     }
 
     // ------------------------------------------------------------------ actions

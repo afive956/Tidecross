@@ -162,8 +162,8 @@ public final class BridgeProvider extends ContentProvider {
                             long delta = newRetry - oldRetry;
                             totalRetry += delta;
                             for (long n = 0; n < delta; n++) {
-                                appendEventLocked(p, "watch", "retry", "调用 OPPO 原生重连",
-                                        "第 " + totalRetry + " 次累计原生重试", true);
+                                appendEventLocked(p, "watch", "retry", "重新连接 Apple Watch",
+                                        "第 " + totalRetry + " 次自动重连", true);
                             }
                         }
                         editor.putLong("total_retries", totalRetry);
@@ -208,9 +208,9 @@ public final class BridgeProvider extends ContentProvider {
                         String title = ("in".equals(category) ? "iPhone 通知：" : "本机通知 → iPhone：") + key;
                         String message;
                         if ("in".equals(category)) {
-                            message = forced ? "已绕过 OPPO 本地拦截并展示" : ("native".equals(status) ? "OPPO 原生允许" : "被 OPPO 拦截");
+                            message = forced ? "已放行并显示" : ("native".equals(status) ? "按 OPPO 默认规则放行" : "被 OPPO 默认规则拦截");
                         } else {
-                            message = forced ? "已绕过本机名单拦截并交给 OPPO 代理" : ("native".equals(status) ? "OPPO 代理已接收" : "本机名单拦截");
+                            message = forced ? "已放行，交给 OPPO 发送" : ("native".equals(status) ? "OPPO 已接收发送请求" : "被应用名单拦截");
                         }
                         String fullDetail = detail.isEmpty() ? message : message + " · " + detail;
                         if (isRecentDuplicateLocked(p, category, kind, title, fullDetail, forced)) {
@@ -425,11 +425,11 @@ public final class BridgeProvider extends ContentProvider {
 
     private static String friendlyWatchReason(String reason) {
         if (reason == null) return "";
-        if (reason.startsWith("peer_disconnected")) return "系统连接回调报告断开";
-        if (reason.startsWith("panta_failure")) return "OPPO 原生连接请求失败";
-        if (reason.equals("request_timeout")) return "等待连接结果超时";
-        if (reason.equals("pairing_rejected_no_retry")) return "配对被拒绝，未自动重试";
-        if (reason.equals("guard_invoke_failed")) return "调用原生重连失败";
+        if (reason.startsWith("peer_disconnected")) return "系统通知手表已断开";
+        if (reason.startsWith("panta_failure")) return "OPPO 健康重连没有成功";
+        if (reason.equals("request_timeout")) return "等待 OPPO 健康重连超时";
+        if (reason.equals("pairing_rejected_no_retry")) return "Apple Watch 拒绝了配对请求，未自动重试";
+        if (reason.equals("guard_invoke_failed")) return "发起重连失败";
         return reason.length() > 60 ? reason.substring(0, 60) + "…" : reason;
     }
 
