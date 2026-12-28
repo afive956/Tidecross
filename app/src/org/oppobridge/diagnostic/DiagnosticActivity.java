@@ -1,15 +1,25 @@
 package org.oppobridge.diagnostic;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.res.ColorStateList;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,6 +28,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -40,14 +53,19 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * OPLink-Bridge companion UI. A native, dependency-free dashboard for the state and configuration
- * reported by the OPPO Health / OPPO Linker hooks. All text here is newly written for this project.
+ * Tidecross (汐渡) companion UI. A native, dependency-free dashboard for the state and
+ * configuration reported by the OPPO Health / OPPO Linker hooks. The Tideglass look is drawn
+ * locally with platform graphics; it is not a call into OPPO's private SystemUI API.
  */
 public final class DiagnosticActivity extends Activity {
-    private static final String VERSION_LABEL = "v0.7.1-alpha";
+    private static final String VERSION_LABEL = "v0.8.0-alpha";
+    private static final int BUILD_NUMBER = 15;
     private static final Uri BRIDGE = Uri.parse("content://" + BridgeProvider.AUTHORITY);
     private static final String[] TAB_NAMES = {"概览", "手表", "通知", "设置"};
-    private static final String[] TAB_ICONS = {"◉", "◷", "✦", "⚙"};
+    private static final String PROBE_CHANNEL = "tidecross_local_probe";
+    private static final int PROBE_ID = 8801;
+    private static final int REQUEST_NOTIFY = 801;
+    private static final String UI_LOG_TAG = "TidecrossUi";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.getDefault());
@@ -66,6 +84,13 @@ public final class DiagnosticActivity extends Activity {
     private String shownState = "";
     private boolean shownAuto, shownIn, shownOut;
     private boolean shownAllowBoth, shownInOnly, shownOutOnly;
+    private boolean pendingProbe, probeSent, probeDenied;
+    private boolean platformBackdropBlur;
+    private TideVisuals.Backdrop backdropView;
+    private TideVisuals.GlassDrawable dockGlass;
+    private FrameLayout dockOverlay;
+    private FrameLayout.LayoutParams dockOverlayParams;
+    private boolean dockRefreshPending;
 
     private LinearLayout heroCard;
     private TextView heroStatus;
@@ -88,9 +113,18 @@ public final class DiagnosticActivity extends Activity {
                 } else {
                     applyHero(s);
                 }
+                scheduleDockRefresh();
             } catch (Throwable ignored) {
             }
             handler.postDelayed(this, 1000L);
+        }
+    };
+
+    private final Runnable dockRefresher = new Runnable() {
+        @Override
+        public void run() {
+            dockRefreshPending = false;
+            refreshDockBackdrop();
         }
     };
 
@@ -102,59 +136,185 @@ public final class DiagnosticActivity extends Activity {
         super.onCreate(savedInstanceState);
         initColors();
         Window window = getWindow();
-        window.setStatusBarColor(bg);
-        window.setNavigationBarColor(surface);
-        int flags = window.getDecorView().getSystemUiVisibility();
-        if (dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        window.getDecorView().setSystemUiVisibility(flags);
-
+        platformBackdropBlur = false;
+        try {
+            WindowManager wm = getSystemService(WindowManager.class);
+            platformBackdropBlur = wm != null && wm.isCrossWindowBlurEnabled();
+        } catch (Throwable ignored) {
+        }
+        window.setDecorFitsSystemWindows(false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        window.setStatusBarContrastEnforced(false);
+        window.setNavigationBarContrastEnforced(false);
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        if (platformBackdropBlur) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.setBlurBehindRadius(dp(44));
+            window.setAttributes(lp);
+        }
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(bg);
+        root.setBackgroundColor(Color.TRANSPARENT);
+        backdropView = new TideVisuals.Backdrop(this, dark, platformBackdropBlur);
+        root.addView(backdropView,
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         root.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            column.setPadding(0, bars.top, 0, bars.bottom);
+            if (dockOverlayParams != null) {
+                dockOverlayParams.bottomMargin = bars.bottom + dp(1);
+                dockOverlay.setLayoutParams(dockOverlayParams);
+            }
+            scheduleDockRefresh();
+            return insets;
+        });
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setVerticalScrollBarEnabled(false);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(18), dp(20), dp(30));
+        content.setPadding(dp(18), dp(14), dp(18), dp(112));
         scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         column.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        scroll.setOnScrollChangeListener((view, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            if (scrollY != oldScrollY) scheduleDockRefresh();
+        });
 
+        FrameLayout dock = new FrameLayout(this);
+        dock.setPadding(dp(14), dp(4), dp(14), dp(2));
         nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setGravity(Gravity.CENTER);
-        nav.setPadding(dp(8), dp(8), dp(8), dp(12));
-        nav.setElevation(dp(14));
-        GradientDrawable navBg = new GradientDrawable();
-        navBg.setColor(surface);
-        navBg.setCornerRadii(new float[]{dp(26), dp(26), dp(26), dp(26), 0, 0, 0, 0});
-        nav.setBackground(navBg);
-        column.addView(nav, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(76)));
+        nav.setPadding(dp(5), dp(5), dp(5), dp(5));
+        dockGlass = TideVisuals.liveGlass(this, dark, 32f, dark ? 0.55f : 0.34f);
+        nav.setBackground(dockGlass);
+        dock.addView(nav, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(66)));
+        dockOverlay = dock;
+        dockOverlayParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        root.addView(dockOverlay, dockOverlayParams);
 
         setContentView(root);
+        WindowInsetsController controller = window.getInsetsController();
+        if (controller != null) {
+            int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
+        }
+        root.requestApplyInsets();
         renderCurrent(false);
+    }
+
+    private void scheduleDockRefresh() {
+        if (dockRefreshPending || dockGlass == null || isFinishing() || isDestroyed()) return;
+        dockRefreshPending = true;
+        handler.postDelayed(dockRefresher, 16L);
+    }
+
+    /**
+     * Re-renders only the strip behind the floating dock, then blurs a tiny downsampled copy.
+     * The source is the actual scrolling content and ambient backdrop, not a stock bitmap.
+     */
+    private void refreshDockBackdrop() {
+        if (dockGlass == null || nav == null || scroll == null || backdropView == null) return;
+        int w = nav.getWidth(), h = nav.getHeight();
+        if (w <= 0 || h <= 0) return;
+        Bitmap preview = null;
+        try {
+            int sampleW = Math.max(8, w / 5), sampleH = Math.max(4, h / 5);
+            preview = Bitmap.createBitmap(sampleW, sampleH, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(preview);
+            // Rasterise the live view tree straight into the low-resolution sample.
+            canvas.scale(sampleW / (float) w, sampleH / (float) h);
+            canvas.drawColor(dark ? Color.rgb(6, 15, 29) : Color.rgb(232, 243, 251));
+            int[] navAt = new int[2], backdropAt = new int[2], scrollAt = new int[2];
+            nav.getLocationInWindow(navAt);
+            backdropView.getLocationInWindow(backdropAt);
+            scroll.getLocationInWindow(scrollAt);
+            canvas.save();
+            canvas.translate(backdropAt[0] - navAt[0], backdropAt[1] - navAt[1]);
+            backdropView.draw(canvas);
+            canvas.restore();
+            canvas.save();
+            // View.draw(Canvas) does not compensate for the ScrollView's own scroll offset when
+            // called outside a parent draw pass, so shift to the currently visible content.
+            canvas.translate(scrollAt[0] - navAt[0] - scroll.getScrollX(),
+                    scrollAt[1] - navAt[1] - scroll.getScrollY());
+            scroll.draw(canvas);
+            canvas.restore();
+
+            int[] pixels = new int[sampleW * sampleH];
+            preview.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH);
+            boxBlur(pixels, sampleW, sampleH, 4, 3);
+            preview.setPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH);
+            dockGlass.setSnapshot(preview);
+            preview = null;
+        } catch (Throwable error) {
+            android.util.Log.w(UI_LOG_TAG, "dock backdrop refresh failed; keeping previous snapshot", error);
+        } finally {
+            if (preview != null && !preview.isRecycled()) preview.recycle();
+        }
+    }
+
+    /** Separable box blur (three passes approximate a soft Gaussian). Pixels are opaque ARGB. */
+    private static void boxBlur(int[] pixels, int width, int height, int radius, int passes) {
+        int[] temp = new int[pixels.length];
+        for (int pass = 0; pass < passes; pass++) {
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int a = 0, r = 0, g = 0, b = 0;
+                    for (int k = -radius; k <= radius; k++) {
+                        int xx = Math.max(0, Math.min(width - 1, x + k));
+                        int p = pixels[y * width + xx];
+                        a += (p >>> 24) & 0xff;
+                        r += (p >>> 16) & 0xff;
+                        g += (p >>> 8) & 0xff;
+                        b += p & 0xff;
+                    }
+                    int n = radius * 2 + 1;
+                    temp[y * width + x] = ((a / n) << 24) | ((r / n) << 16) | ((g / n) << 8) | (b / n);
+                }
+            }
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int a = 0, r = 0, g = 0, b = 0;
+                    for (int k = -radius; k <= radius; k++) {
+                        int yy = Math.max(0, Math.min(height - 1, y + k));
+                        int p = temp[yy * width + x];
+                        a += (p >>> 24) & 0xff;
+                        r += (p >>> 16) & 0xff;
+                        g += (p >>> 8) & 0xff;
+                        b += p & 0xff;
+                    }
+                    int n = radius * 2 + 1;
+                    pixels[y * width + x] = ((a / n) << 24) | ((r / n) << 16) | ((g / n) << 8) | (b / n);
+                }
+            }
+        }
     }
 
     private void initColors() {
         if (dark) {
-            bg = Color.rgb(12, 16, 22); surface = Color.rgb(23, 29, 39); surfaceAlt = Color.rgb(31, 39, 52);
-            text = Color.rgb(241, 245, 250); sub = Color.rgb(153, 166, 184); divider = Color.rgb(45, 55, 70);
-            accent = Color.rgb(109, 160, 255); accentSoft = Color.rgb(27, 52, 91);
-            green = Color.rgb(63, 201, 151); greenSoft = Color.rgb(18, 62, 51);
-            red = Color.rgb(255, 120, 120); redSoft = Color.rgb(73, 30, 36);
-            orange = Color.rgb(250, 170, 79); orangeSoft = Color.rgb(75, 51, 22);
+            bg = Color.rgb(7, 16, 30); surface = Color.rgb(19, 34, 51); surfaceAlt = Color.rgb(28, 49, 70);
+            text = Color.rgb(242, 248, 255); sub = Color.rgb(170, 191, 216); divider = Color.argb(48, 208, 235, 255);
+            accent = Color.rgb(119, 213, 255); accentSoft = Color.argb(80, 66, 139, 255);
+            green = Color.rgb(102, 239, 205); greenSoft = Color.argb(74, 27, 168, 143);
+            red = Color.rgb(255, 146, 173); redSoft = Color.argb(76, 208, 69, 105);
+            orange = Color.rgb(255, 200, 127); orangeSoft = Color.argb(78, 221, 145, 51);
         } else {
-            bg = Color.rgb(244, 246, 250); surface = Color.WHITE; surfaceAlt = Color.rgb(238, 243, 250);
-            text = Color.rgb(20, 25, 34); sub = Color.rgb(98, 109, 125); divider = Color.rgb(229, 234, 241);
-            accent = Color.rgb(45, 107, 235); accentSoft = Color.rgb(229, 238, 255);
-            green = Color.rgb(10, 142, 99); greenSoft = Color.rgb(222, 246, 236);
-            red = Color.rgb(201, 54, 68); redSoft = Color.rgb(253, 230, 233);
-            orange = Color.rgb(196, 111, 14); orangeSoft = Color.rgb(255, 239, 216);
+            bg = Color.rgb(233, 243, 251); surface = Color.WHITE; surfaceAlt = Color.rgb(230, 242, 251);
+            text = Color.rgb(15, 38, 59); sub = Color.rgb(71, 96, 121); divider = Color.argb(47, 34, 76, 107);
+            accent = Color.rgb(12, 105, 207); accentSoft = Color.argb(77, 70, 147, 255);
+            green = Color.rgb(3, 126, 107); greenSoft = Color.argb(86, 58, 207, 179);
+            red = Color.rgb(176, 46, 80); redSoft = Color.argb(85, 247, 112, 144);
+            orange = Color.rgb(161, 91, 8); orangeSoft = Color.argb(94, 255, 172, 68);
         }
     }
 
@@ -194,17 +354,26 @@ public final class DiagnosticActivity extends Activity {
         }
         buildNav();
         final int restore = oldY;
-        scroll.post(() -> scroll.scrollTo(0, restore));
+        scroll.post(() -> {
+            scroll.scrollTo(0, restore);
+            scheduleDockRefresh();
+        });
     }
 
     private void addHeader() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        TideVisuals.BrandMarkView mark = new TideVisuals.BrandMarkView(this, dark);
+        row.addView(mark, new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        TextView title = textView("OPLink-Bridge", 29, text, true);
+        TextView title = textView("汐渡", 33, text, true);
+        title.setLetterSpacing(0.05f);
         titles.addView(title);
+        TextView latin = textView("TIDECROSS", 10, accent, true);
+        latin.setLetterSpacing(0.24f);
+        titles.addView(latin, margins(1, 2, 0, 0));
         String subline;
         switch (currentTab) {
             case 0: subline = "Apple Watch 与跨设备通知中心"; break;
@@ -212,15 +381,17 @@ public final class DiagnosticActivity extends Activity {
             case 2: subline = "iPhone 与 OPPO 通知桥接"; break;
             default: subline = "数据、模块信息与说明"; break;
         }
-        TextView subtitle = textView(subline, 14, sub, false);
-        titles.addView(subtitle, margins(0, 5, 0, 0));
-        row.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView badge = textView(VERSION_LABEL, 12, accent, true);
-        badge.setPadding(dp(11), dp(6), dp(11), dp(6));
-        badge.setBackground(rounded(accentSoft, 18));
+        TextView subtitle = textView(subline, 13, sub, false);
+        titles.addView(subtitle, margins(1, 6, 0, 0));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = dp(12);
+        row.addView(titles, tlp);
+        TextView badge = textView(VERSION_LABEL, 11, accent, true);
+        badge.setPadding(dp(10), dp(6), dp(10), dp(6));
+        badge.setBackground(TideVisuals.glass(this, dark, 16f, accent));
         row.addView(badge);
         content.addView(row);
-        content.addView(new Space(this), new LinearLayout.LayoutParams(1, dp(22)));
+        content.addView(new Space(this), new LinearLayout.LayoutParams(1, dp(18)));
     }
 
     // ------------------------------------------------------------------ overview
@@ -352,8 +523,8 @@ public final class DiagnosticActivity extends Activity {
         boolean both = s.allowBoth;
         LinearLayout notice = new LinearLayout(this);
         notice.setOrientation(LinearLayout.HORIZONTAL);
-        notice.setBackground(rounded(both ? greenSoft : (dark ? orangeSoft : Color.rgb(255, 244, 222)), 20));
-        notice.setPadding(dp(16), dp(13), dp(16), dp(13));
+        notice.setBackground(TideVisuals.glass(this, dark, 20f, both ? green : orange));
+        notice.setPadding(dp(16), dp(15), dp(16), dp(15));
         TextView warning = textView(both ? "✓" : "!", 18, both ? green : orange, true);
         notice.addView(warning);
         String noticeString = both
@@ -361,6 +532,7 @@ public final class DiagnosticActivity extends Activity {
                 : "两个通知实验默认互斥：开启一个会自动关闭另一个，避免两端通知来回反射形成回环。";
         int noticeColor = both ? green : (dark ? Color.rgb(255, 211, 149) : Color.rgb(127, 78, 18));
         TextView noticeText = textView(noticeString, 13, noticeColor, false);
+        noticeText.setLineSpacing(0f, 1.2f);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         nlp.leftMargin = dp(10);
         notice.addView(noticeText, nlp);
@@ -418,6 +590,114 @@ public final class DiagnosticActivity extends Activity {
         TextView privacy = textView("隐私：历史仅保存时间、应用包名/Bundle ID 与“原生允许 / 实验绕过 / 被拦截”结果，不保存通知标题、正文或验证码。最多保留最近 120 条事件。", 12, sub, false);
         privacy.setLineSpacing(0f, 1.2f);
         content.addView(privacy, margins(4, 14, 4, 0));
+
+        addSpace(20);
+        addLabel("实况通知资格");
+        content.addView(selfNotificationCard());
+    }
+
+    /**
+     * A normal app notification is useful as a probe, but it is not a Fluid Cloud card.
+     * This card keeps the distinction visible and only posts when the user explicitly taps.
+     */
+    private LinearLayout selfNotificationCard() {
+        LinearLayout c = card();
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.HORIZONTAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = textView("本应用通知", 17, text, true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView badge = textView("未接入系统流体云", 11, orange, true);
+        badge.setPadding(dp(9), dp(5), dp(9), dp(5));
+        badge.setBackground(rounded(orangeSoft, 15));
+        heading.addView(badge);
+        c.addView(heading, margins(1, 9, 1, 0));
+        TextView body = textView(
+                "OPPO 流体云（系统内部称泛在卡片 / 实况通知）不是普通通知的样式，也不是设置一个通知开关就能获得。当前 ColorOS 由受信的系统插件与已下发的业务模板决定哪些服务可以成为实况通知；汐渡尚未取得 OPPO 泛在服务资格。",
+                13, sub, false);
+        body.setLineSpacing(0f, 1.22f);
+        c.addView(body, margins(1, 10, 1, 0));
+        TextView distinction = textView(
+                "普通通知仍然可用：下面的按钮只发送一条汐渡自己的普通通知，临时显示 2 分钟，用来核对它没有被系统提升为胶囊或流体云。它不会冒充系统实况通知。",
+                13, sub, false);
+        distinction.setLineSpacing(0f, 1.22f);
+        c.addView(distinction, margins(1, 10, 1, 0));
+
+        Button probe = new Button(this);
+        probe.setText(probeSent ? "再次发送普通测试通知" : "发送本应用普通测试通知");
+        probe.setAllCaps(false);
+        probe.setTextSize(15);
+        probe.setTextColor(Color.WHITE);
+        probe.setTypeface(Typeface.DEFAULT_BOLD);
+        probe.setBackground(TideVisuals.accentButton(this,
+                dark ? Color.rgb(38, 159, 233) : Color.rgb(20, 126, 221),
+                dark ? Color.rgb(76, 111, 235) : Color.rgb(24, 88, 190), 19f));
+        probe.setOnClickListener(v -> requestProbeNotification());
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        pp.topMargin = dp(15);
+        c.addView(probe, pp);
+
+        String state;
+        if (probeDenied) state = "没有通知权限，无法发送。可稍后再次点击并允许通知。";
+        else if (probeSent) state = "已发送本应用普通通知（临时，2 分钟后自动撤回）。它不等同于系统流体云。";
+        else state = "只有点击后才会申请通知权限；本应用没有常驻通知或前台服务。";
+        TextView status = textView(state, 12, probeSent ? accent : sub, false);
+        status.setLineSpacing(0f, 1.2f);
+        c.addView(status, margins(2, 10, 2, 10));
+        return c;
+    }
+
+    private void requestProbeNotification() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingProbe = true;
+            probeDenied = false;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFY);
+            return;
+        }
+        postProbeNotification();
+    }
+
+    private void postProbeNotification() {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) throw new IllegalStateException("notification service unavailable");
+            NotificationChannel channel = new NotificationChannel(PROBE_CHANNEL, "汐渡 · 本地通知实验",
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            channel.setDescription("仅用于用户主动发送的普通通知探测，不是系统流体云。");
+            nm.createNotificationChannel(channel);
+            Intent open = new Intent(this, DiagnosticActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent tap = PendingIntent.getActivity(this, PROBE_ID, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            String message = "汐渡发出的普通通知：它出现在通知栏，不是系统流体云 / 实况通知。";
+            int statIcon = getResources().getIdentifier("ic_stat_tidecross", "drawable", getPackageName());
+            if (statIcon == 0) statIcon = android.R.drawable.ic_dialog_info;
+            Notification n = new Notification.Builder(this, PROBE_CHANNEL)
+                    .setSmallIcon(statIcon)
+                    .setContentTitle("汐渡 · 本机通知探测")
+                    .setContentText(message)
+                    .setStyle(new Notification.BigTextStyle().bigText(message))
+                    .setContentIntent(tap)
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(true)
+                    .setWhen(System.currentTimeMillis())
+                    .setTimeoutAfter(120000L)
+                    .setCategory(Notification.CATEGORY_STATUS)
+                    .setColor(accent)
+                    .build();
+            nm.notify(PROBE_ID, n);
+            pendingProbe = false;
+            probeDenied = false;
+            probeSent = true;
+            renderCurrent(true);
+        } catch (Throwable error) {
+            pendingProbe = false;
+            probeSent = false;
+            probeDenied = true;
+            renderCurrent(true);
+        }
     }
 
     private LinearLayout notificationCard(boolean enabled, String kind, String description, long allowed, long forced,
@@ -488,7 +768,7 @@ public final class DiagnosticActivity extends Activity {
                 row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 Switch sw = new Switch(this);
                 sw.setChecked(allow.contains(entry.getKey()));
-                sw.setButtonTintList(ColorStateList.valueOf(accent));
+                TideVisuals.styleSwitch(sw, dark, accent);
                 sw.setOnCheckedChangeListener((buttonView, checked) -> {
                     if (updatingSwitch) return;
                     setAppRule(inbound ? "in" : "out", entry.getKey(), checked);
@@ -546,9 +826,9 @@ public final class DiagnosticActivity extends Activity {
         addSpace(20);
         addLabel("模块信息");
         LinearLayout info = card();
-        addInfoRow(info, "应用", "OPLink-Bridge", text);
+        addInfoRow(info, "应用", "汐渡 · Tidecross", text);
         addDivider(info);
-        addInfoRow(info, "版本", VERSION_LABEL + " · build 14", text);
+        addInfoRow(info, "版本", VERSION_LABEL + " · build " + BUILD_NUMBER, text);
         addDivider(info);
         addInfoRow(info, "包名", "org.oppobridge.diagnostic", text);
         addDivider(info);
@@ -556,7 +836,7 @@ public final class DiagnosticActivity extends Activity {
         addDivider(info);
         addInfoRow(info, "OPPO 互联作用域", "com.oplus.linker", text);
         addDivider(info);
-        addInfoRow(info, "主题", "跟随系统深浅色", text);
+        addInfoRow(info, "界面", "汐光玻璃 · 跟随系统深浅色", text);
         content.addView(info);
 
         Button open = new Button(this);
@@ -565,7 +845,9 @@ public final class DiagnosticActivity extends Activity {
         open.setTextColor(Color.WHITE);
         open.setTypeface(Typeface.DEFAULT_BOLD);
         open.setAllCaps(false);
-        open.setBackground(rounded(accent, 18));
+        open.setBackground(TideVisuals.accentButton(this,
+                dark ? Color.rgb(35, 156, 235) : Color.rgb(19, 122, 219),
+                dark ? Color.rgb(74, 112, 236) : Color.rgb(22, 87, 190), 20f));
         open.setOnClickListener(v -> {
             try {
                 Intent launch = getPackageManager().getLaunchIntentForPackage("com.heytap.health");
@@ -579,13 +861,14 @@ public final class DiagnosticActivity extends Activity {
 
         addSpace(20);
         LinearLayout about = card();
-        about.addView(textView("关于 OPLink-Bridge", 16, text, true));
-        TextView body = textView("独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
+        about.addView(textView("关于汐渡 Tidecross", 16, text, true), margins(0, 9, 0, 0));
+        TextView body = textView("汐渡（原 OPLink-Bridge）是独立的 ColorOS 实验项目，非 OPPO、Apple 或小米官方产品。Apple Watch 守护复用 OPPO 健康自己的连接路径；通知实验只调整 OPPO 互联的本机判断，不伪造通知、不绕过远端服务策略。\n\n界面采用自主绘制的汐光玻璃：硬件模糊与环境光由 Android 平台图形能力完成，不调用 OPPO 非公开的 SystemUI / UXDesign 类；流体云则需要 OPPO 泛在服务资格，见通知页说明。\n\n原 MiLink Bridge 为 All Rights Reserved；本项目是参考公开行为的独立重写，采用 GPL-3.0-only，详见仓库 README 与 LICENSE。", 13, sub, false);
         body.setLineSpacing(0f, 1.25f);
         about.addView(body, margins(0, 10, 0, 0));
+        about.setPadding(dp(18), dp(9), dp(18), dp(17));
         content.addView(about);
 
-        TextView foot = textView("OPLink-Bridge · 本地界面，无网络权限\n历史只保存元数据，不保存通知正文。", 12, sub, false);
+        TextView foot = textView("汐渡 Tidecross · 本地界面，无网络权限\n历史只保存元数据，不保存通知正文。", 12, sub, false);
         foot.setGravity(Gravity.CENTER);
         foot.setLineSpacing(0f, 1.25f);
         content.addView(foot, margins(0, 20, 0, 0));
@@ -610,14 +893,16 @@ public final class DiagnosticActivity extends Activity {
     private void addHero(Snapshot s) {
         heroCard = new LinearLayout(this);
         heroCard.setOrientation(LinearLayout.VERTICAL);
-        heroCard.setPadding(dp(22), dp(21), dp(22), dp(21));
-        heroCard.setElevation(dp(5));
-        TextView eyebrow = textView("APPLE WATCH  ·  OPPO 健康", 12, Color.argb(220, 255, 255, 255), true);
+        heroCard.setPadding(dp(24), dp(23), dp(24), dp(24));
+        heroCard.setElevation(dp(6));
+        TextView eyebrow = textView("APPLE WATCH  ·  OPPO 健康", 11, Color.argb(225, 255, 255, 255), true);
+        eyebrow.setLetterSpacing(0.08f);
         heroCard.addView(eyebrow);
-        heroStatus = textView("", 27, Color.WHITE, true);
-        heroCard.addView(heroStatus, margins(0, 10, 0, 0));
+        heroStatus = textView("", 29, Color.WHITE, true);
+        heroCard.addView(heroStatus, margins(0, 13, 0, 0));
         heroDetail = textView("", 13, Color.argb(225, 255, 255, 255), false);
-        heroCard.addView(heroDetail, margins(0, 9, 0, 0));
+        heroDetail.setLineSpacing(0f, 1.16f);
+        heroCard.addView(heroDetail, margins(0, 11, 0, 0));
         content.addView(heroCard);
         applyHero(s);
     }
@@ -629,31 +914,29 @@ public final class DiagnosticActivity extends Activity {
         int start, end;
         if (age > 20000L) {
             title = "守护暂未上报";
-            start = dark ? Color.rgb(75, 86, 103) : Color.rgb(112, 124, 142);
-            end = dark ? Color.rgb(54, 64, 79) : Color.rgb(83, 94, 111);
+            start = dark ? Color.rgb(86, 112, 143) : Color.rgb(107, 128, 155);
+            end = dark ? Color.rgb(61, 83, 113) : Color.rgb(72, 93, 125);
             heroDetail.setText("请确认 LSPosed 作用域已启用，然后重新打开 OPPO 健康");
         } else if ("CONNECTED".equals(s.state)) {
             title = "Apple Watch 已连接";
-            start = Color.rgb(17, 165, 125); end = Color.rgb(8, 120, 102);
+            start = Color.rgb(8, 184, 154); end = Color.rgb(29, 107, 222);
             heroDetail.setText("状态稳定 · 最近变化 " + clock.format(new Date(s.stateChangedAt)) + " · 心跳 " + ago(age));
         } else if ("CONNECTING".equals(s.state)) {
             title = "正在连接 Apple Watch…";
-            start = Color.rgb(245, 156, 41); end = Color.rgb(218, 112, 18);
+            start = Color.rgb(248, 159, 52); end = Color.rgb(232, 96, 71);
             heroDetail.setText("OPPO 原生连接流程进行中 · 心跳 " + ago(age));
         } else if ("DISCONNECTED".equals(s.state)) {
             title = s.autoReconnect ? "已断开 · 自动重连接管" : "Apple Watch 已断开";
-            start = Color.rgb(233, 88, 94); end = Color.rgb(181, 43, 62);
+            start = Color.rgb(239, 99, 137); end = Color.rgb(184, 54, 112);
             heroDetail.setText("连续重试 " + s.attempts + " / " + WatchGuard.MAX_ATTEMPTS + " · 心跳 " + ago(age));
         } else {
             title = "等待 OPPO 健康上报";
-            start = Color.rgb(96, 109, 130); end = Color.rgb(72, 84, 103);
+            start = Color.rgb(94, 121, 151); end = Color.rgb(76, 108, 164);
             heroDetail.setText("模块已连接本地 Provider · 心跳 " + ago(age));
         }
         heroStatus.setText(title);
         heroDetail.setText(heroDetail.getText());
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{start, end});
-        g.setCornerRadius(dp(26));
-        heroCard.setBackground(g);
+        heroCard.setBackground(TideVisuals.hero(this, start, end));
     }
 
     private void buildNav() {
@@ -665,14 +948,14 @@ public final class DiagnosticActivity extends Activity {
             tab.setGravity(Gravity.CENTER);
             tab.setClickable(true);
             tab.setFocusable(true);
-            tab.setPadding(dp(4), dp(5), dp(4), dp(4));
-            if (i == currentTab) tab.setBackground(rounded(accentSoft, 20));
-            TextView icon = textView(TAB_ICONS[i], 19, i == currentTab ? accent : sub, true);
-            icon.setGravity(Gravity.CENTER);
-            tab.addView(icon);
-            TextView label = textView(TAB_NAMES[i], 11, i == currentTab ? accent : sub, i == currentTab);
+            tab.setPadding(dp(4), dp(4), dp(4), dp(4));
+            if (i == currentTab) tab.setBackground(TideVisuals.glass(this, dark, 23f, accent));
+            TideVisuals.GlyphView icon = new TideVisuals.GlyphView(this, i, i == currentTab ? accent : sub);
+            tab.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            TextView label = textView(TAB_NAMES[i], 10.5f, i == currentTab ? accent : sub, i == currentTab);
             label.setGravity(Gravity.CENTER);
-            tab.addView(label, margins(0, 1, 0, 0));
+            label.setLetterSpacing(0.04f);
+            tab.addView(label, margins(0, 3, 0, 0));
             tab.setOnClickListener(v -> {
                 if (currentTab == index) {
                     renderCurrent(false);
@@ -800,10 +1083,7 @@ public final class DiagnosticActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(18), dp(9), dp(18), dp(9));
-        GradientDrawable g = rounded(surface, 24);
-        g.setStroke(Math.max(1, dp(1)), divider);
-        card.setBackground(g);
-        card.setElevation(dp(1));
+        card.setBackground(TideVisuals.glass(this, dark, 25f, 0));
         return card;
     }
 
@@ -825,7 +1105,7 @@ public final class DiagnosticActivity extends Activity {
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(this);
         sw.setChecked(checked);
-        sw.setButtonTintList(ColorStateList.valueOf(accent));
+        TideVisuals.styleSwitch(sw, dark, accent);
         sw.setOnCheckedChangeListener(listener);
         row.addView(sw, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return row;
@@ -906,18 +1186,43 @@ public final class DiagnosticActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQUEST_NOTIFY || !pendingProbe) return;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            postProbeNotification();
+        } else {
+            pendingProbe = false;
+            probeDenied = true;
+            renderCurrent(true);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
         handler.removeCallbacks(poller);
         handler.post(poller);
+        scheduleDockRefresh();
     }
 
     @Override
     protected void onPause() {
         resumed = false;
         handler.removeCallbacks(poller);
+        handler.removeCallbacks(dockRefresher);
+        dockRefreshPending = false;
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(poller);
+        handler.removeCallbacks(dockRefresher);
+        dockRefreshPending = false;
+        if (dockGlass != null) dockGlass.releaseSnapshot();
+        super.onDestroy();
     }
 
     // ------------------------------------------------------------------ data classes

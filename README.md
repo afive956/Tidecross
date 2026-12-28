@@ -1,89 +1,78 @@
-# OPLink-Bridge
+# 汐渡 Tidecross
 
-面向 ColorOS 17 / Android 17 的实验性 LSPosed 模块原型（应用桌面名称 **OPLink-Bridge**，包名 `org.oppobridge.diagnostic`）：连接 OPPO 健康与 Apple Watch，并对 OPPO 互联的 iPhone 通知本地白名单做可选放行。
+原名 **OPLink-Bridge**。面向 ColorOS 17 / Android 17 的独立 LSPosed 实验应用，包名仍为 `org.oppobridge.diagnostic`：守护 OPPO 健康与 Apple Watch 的连接，对 OPPO 互联的 iPhone 通知本地判断做可控放行，并用自主绘制的「汐光玻璃」界面管理状态、名单与历史。
 
-> **状态：v0.7.1-alpha，测试版本。** `v0.*` 仅用于测试；完成后续功能与回归后正式版才使用 `v1.0.0`。非 OPPO、Apple、小米官方项目，与任何厂商无关联或背书。未复制或分发 MiLink Bridge、OPPO、Apple 的源码、APK 或资源。本项目以 **GPL-3.0-only** 发布，详见仓库根目录 `LICENSE`。
+> **当前状态：v0.8.0-alpha，测试版本。** 桌面名 **汐渡**，英文字标 **TIDECROSS**。`v0.*` 只用于测试；只有完成后续功能和回归后才使用 `v1.0.0`。本项目与 OPPO、Apple、小米及 LSPosed 官方均无关联，也未复制或分发 MiLink Bridge 或任何厂商的源码、APK、资源。自有代码以 **GPL-3.0-only** 发布，详见根目录 `LICENSE`。
 
-## 已实现并在实机验证的能力
+## 当前能力
 
-| 能力 | 依赖 | 实机结果 |
+| 能力 | 依赖 | 验证结果 |
 |---|---|---|
-| Apple Watch 连接守护 | LSPosed 作用域 `com.heytap.health` | 真实断线后等待 5 秒，调用 OPPO 健康自己的原生 PantaConnect 入口；亮屏和 `Dozing` 锁屏后台均恢复成功 |
-| iPhone → OPPO 通知放行 | `com.oplus.linker`；界面实验开关 | 对一个原被 OPPO 应用白名单拒绝的 Duolingo ANCS 通知，强制本地两处判断后由 OPPO 原生通知栏实际显示 |
-| OPPO → iPhone 通知放行 | `com.oplus.linker`；界面实验开关 | 对本机 `com.android.shell` 自生成通知，强制本地总/应用判断后，OPPO 的 `IPhoneAgent` 发给 iPhone、iPhone 请求图标，用户确认 iPhone 实际显示 |
+| Apple Watch 连接守护 | LSPosed 作用域 `com.heytap.health` | 真实断线后等待 5 秒，再调用 OPPO 健康自己的 PantaConnect 重连入口；亮屏与 `Dozing` 锁屏后台都曾恢复成功 |
+| iPhone → OPPO 通知放行 | `com.oplus.linker`；界面实验开关 | 对原被 OPPO 拒绝的 ANCS 应用，强制本地两处判断后由 OPPO 原生通知栏实际显示 |
+| OPPO → iPhone 通知放行 | `com.oplus.linker`；界面实验开关 | 本机受控通知经 OPPO `IPhoneAgent` 送达；用户确认 iPhone 实际显示 |
+| 四页管理界面 | 原生 Android Views，无第三方 UI 库 | 概览、手表、通知、设置；系统深浅色与历史持久化 |
+| 按应用强制名单、受控双向并行 | v0.7 逻辑 | 空名单不误放行，勾选后只放行目标；双向同时开启时受控样本无回环 |
+| 汐渡 / Tidecross 品牌与汐光玻璃 | v0.8 平台图形，无 OPPO 非公开 API | 真机浅色 / 深色外观、启动图标、悬浮底栏与滚动实时磨砂 |
+| 本应用通知实验室 | Android 标准通知 | 用户明确点击后才请求通知权限并发送临时普通通知；未显示为流体云 |
 
-需求与测试来自 ColorOS `17.0.2.301(CN01)`、OPPO 健康 `6.13.3_cca23a1_261221`、OPPO 互联（`com.oplus.linker`）`17.25.6`。其他版本可能变更类名/方法签名，需要重新映射；miss 会安全跳过，不会假装成功。
+实测环境：ColorOS `17.0.2.301(CN01)`、Android 17、OPPO 健康 `6.13.3_cca23a1_261221`、OPPO 互联 `17.25.6`、LSPosed 2.2.3。其他版本可能改变私有方法签名或界面资格策略，需要重新核对；Hook miss 会安全跳过，不会假装成功。
 
-## v0.6 管理界面
+## v0.8 汐光玻璃与「汐渡」品牌
 
-原生 Android 界面，无第三方 UI 依赖，申请权限为零。桌面名 **OPLink-Bridge**；跟随系统深浅色，四个底部导航页面：
+- 桌面名称改为 **汐渡**，界面展示中文主字标与 `TIDECROSS` 英文副字标；**包名和诊断签名保持不变**，因此可覆盖安装 v0.7.x 并保留配置、统计、名单。
+- 新增原创应用图标、通知小图标、状态徽标、四色段线图标与渐变状态主卡；整体为海青色、冰蓝与淡紫、暖橙的流体环境光，自动跟随系统浅色 / 深色。
+- 四张卡片从纯色平面改为半透明玻璃边缘、顶部高光、细描边与圆角；状态主卡有叠加的潮汐曲线。由系统栏真透明、非直角的手势区布局统一承载。
+- **底栏是实时合成的悬浮玻璃，不是固定贴图。** 它覆盖在滚动内容之上；每次滚动或界面更新时，把底栏背后那一条真实的环境光与滚动内容直接重绘到低分辨率样本（宽高各约 1/5），做三次可分离盒式模糊，再把该样本作为底栏玻璃的实时底图。因此滚过的标题、分隔线、卡片颜色会以柔化的明暗/色彩变化透出来。列表底部保留额外内边距，最后一项可以完整滚到玻璃上方。
+- 这里使用的是应用内 Canvas/位图实时合成，不是屏幕截图、PixelCopy 或云服务；也不是对 OPPO 非公开玻璃类的调用。它在普通 Android API 上可构建，HDR、极低端 GPU、长时间高强度滑动的功耗尚未做完整评估。
 
-- **概览**：Apple Watch 连接大状态卡、入站/出站放行状态、守护统计（原生重连/成功恢复/检测断开）、最近动态。
-- **手表**：自动重连开关、原生重试策略（首轮 5 秒；退避 15/30/60/120/300 秒；最多 8 次；44 秒请求/46.5 秒判定）、守护事件历史。
-- **通知**：入站/出站实验开关、当前放行与绕过累计、互斥警告、最近通知事件。只记录时间、应用标识和判定结果，不保存通知标题/正文/验证码。
-- **设置**：数据统计、清空历史（带确认对话框）、模块/作用域/版本信息、关于与限制说明。
+### 和 OPPO 原生材质 / 流体云的关系
 
-界面通过进程内 Provider 每约 1 秒读取快照，连接状态或事件变化时自动刷新；配置开关立即可用。历史与统计持久化，最多保留最近 120 条事件。累计原生重试按增量累计，OPPO 健康进程重载后不会倒退。Provider 写状态/配置只接受 OPPO 健康或 OPPO 互联 UID，改设置/清历史只接受本应用 UID。
+- 本机 `com.android.systemui` 内确实存在 `FluidGlassTileDrawable` 一类「FluidGlass」控件；`com.oplus.uxdesign` 也包含 COUI 材质效果。但本轮只读核查看到前者位于 SystemUI 内部，后者不是可供第三方普通应用 `uses-library` 的共享库，且相关 API 不是公开 SDK。因此没有把内部类名包装成「已接入 OPPO 原生液态玻璃 API」。
+- 本应用实际使用的是 Android 平台公开能力：`RenderEffect` 做环境光图层的 GPU 模糊，透明系统栏与 `WindowManager` 的跨窗口背景模糊（设备支持时）让本应用窗口背后虚化，以及完全自写的 Canvas 玻璃表面与实时底栏合成。
+- **流体云（ColorOS 内部称泛在卡片 / Seedling）是另一条需要授权的服务链路，不是普通 `NotificationManager.notify` 的另一个样式。** OPPO 的 `SeedlingSupportSDK` 文档将泛在卡片/流体云作为面向第三方、须联系 OPPO 申请泛在服务的 SDK；接入前要确认服务形态、开发者 ID、应用 AppID、企业认证等，卡片模板由 OPPO 平台下发。没有资格的应用不能仅靠本地 APK 取得系统胶囊、实况通知入口。
+- 本机只读查看确认：系统实况通知由 SystemUI 的插件返回 `liveAlertShowFlag`，另有按包/服务 ID/通知 ID 的 `fluid_seeding_notification` 映射。观察时该映射只有系统分享与录屏条目，不包含本应用；本应用也没有 OPPO 开发者账号、AppID、下发模板或签名级服务。
+- 通知页新增 **实况通知资格** 卡片，明确显示「未接入系统流体云」。它只提供用户主动点击的普通通知探测（标准通知 ID 8801，2 分钟自动撤回），不伪造实况卡片、不注入系统配置，也不宣称普通通知会被提升为流体云。
+- 真机结果：用户允许通知后，本应用发出的标准通知出现在普通通知栏 / 状态栏小图标；应用在前台以及退出到桌面后台后均没有胶囊或流体云，用户也确认未看到流体云。后台只是实况信息的展示时机之一，不是触发创建的条件；要获得真正的流体云，仍需走 OPPO 的泛在服务/实况模板资格与下发流程。
 
-原型的去重/安全收尾：相同通知元数据在 1.5 秒内重复上报只记一次；实验关闭时不写原生拦截历史；出站实验**永不强制 OPPO 互联自身或本诊断应用的内部通知**，降低回环风险。
+## v0.6–v0.7 管理能力（继续保留）
 
-## v0.7 按应用名单与双向并行实验
+### 四页界面
 
-- 通知页的入站/出站各自新增 **“仅放行选定应用”** 模式（`inbound_allowlist_only` / `outbound_allowlist_only`）。关闭时保留原来的全应用实验；开启时只有名单内的 Bundle ID / 包名会被强制放行，空白名单不会强制任何应用，但原生已经允许的通知仍按原生行为展示。
-- 被通知历史观察到的应用会列在对应方向的策略卡内，可直接勾选加入/移出名单（`inbound_allow` / `outbound_allow`，仅本应用 UID 可写）。未观察到事件但已保存的名单项在清空历史后仍可取消。名单持久化，`reset_history` 不清名单。
-- 在原生总开关被本模块打开、但某应用不在选择性名单内时，应用层 Hook 会把结果重新关回，避免强制总开关把未选应用顺带放开；日志明确区分 `experiment / only / listed / masterForced / result`。
-- **高级实验“允许双向同时运行”**（`allow_bidirectional`，默认关闭）：关闭时两方向仍自动互斥；开启后允许两者同时 `true`。出站永不强制 OPPO 互联自身内部通知，所以 OPPO 展示的入站通知不会被再次外发。
-- 真机实测（OPPO Find X10 Pro Max / v0.7.0-alpha 逻辑 + v0.7.1 UI）：
-  - 出站空名单：shell 本机通知 `outbound_blocked`，allowed/forced 不加；勾选 shell 后同包 `outbound_forced` 加 1，期间抖音通知仍 blocked。
-  - 入站空名单：iPhone 的 `com.qiyi.iphone`、`com.tencent.workbuddy.app` 被记录 blocked，未增加放行次数；勾选 WorkBuddy 后，下一次 iPhone 通知 `inbound_forced` 且用户确认 OPPO 只展示一次。
-  - 双向同时开启（各用名单）：本机 WorkBuddy 通知在出站侧 blocked；随后 iPhone WorkBuddy 通知在入站侧 forced 并展示；OPPO 自身的 `com.oplus.linker` 出站回调 `self=true result=false`，15 秒观察没有继续发往 iPhone，也没有后续入站/出站事件形成循环。用户确认测试通知在 iPhone 仅显示一份。
+- **概览**：Apple Watch 渐变状态卡、双方向桥接摘要、原生重连 / 成功恢复 / 检测断开统计、守护摘要、最近动态。
+- **手表**：自动重连、恢复策略（首轮 5 秒；退避 15/30/60/120/300 秒；最多 8 次；原生请求 44 秒 / 守护 46.5 秒判定）、统计与事件历史。
+- **通知**：入站/出站实验、高级双向并行许可、互斥警告、累计放行/绕过、按方向的选择性应用名单、事件历史、实况通知资格与本应用通知实验室。
+- **设置**：事件与累计统计、带确认框的清空、应用版本/包名/作用域/界面说明、打开 OPPO 健康、关于与限制。
 
-## 工作方式
+界面通过带 UID 校验的进程内 Provider 每秒读快照；配置、事件或连接状态变化时重建当前页。事件最多 120 条，只存时间、应用标识、判定结果，**不保存通知标题、正文或验证码**。相同元数据 1.5 秒内重复上报只记一次。清空统计/历史不改变功能开关、名单或系统设置。
 
-### 1. Apple Watch 连接守护
+### 通知实验的安全规则
 
-只在 `com.heytap.health:transport` 进程中工作。观察到 OPPO 的 Apple Watch 回调后维护状态并写给应用显示：
+- `notification_unlock` / `outbound_unlock` 默认关闭；开启一个会关闭另一个，除非显式打开高级 `allow_bidirectional`。高级双向并行只验证了受控普通通知、当前 OPPO 互联与当前 iPhone，不覆盖所有富媒体、来电、回复或云端策略，仍建议只在测试时使用。
+- `inbound_allowlist_only` / `outbound_allowlist_only` 开启后，只强制放行 `inbound_allow` / `outbound_allow` 中的 Bundle ID 或包名；空名单不强制任何应用，OPPO 原生已允许的通知仍按原生展示。关闭 only 时的勾选只预存。
+- 被历史观察到的应用才出现在选择列表；已保存但暂无近期事件的项仍可取消。清空历史不会清名单。
+- 出站实验永远不强制 `com.oplus.linker` 或本应用自身内部通知；这是 OPPO 展示入站通知后不再次外发的回环保护，不依赖名单模式。
+- 名单、模式、开关仅本应用 UID 可写；OPPO 健康 / OPPO 互联钩子只读所需配置并上报最小元数据，Provider 写状态接口只接受两个目标 UID。
 
-- `com.heytap.health.linkage.watch.m#onPeerConnected/onPeerDisconnected`
-- `com.heytap.health.oaf.impl.h#onConnectionInitiated/onConnectionSuccess/onConnectionFailure`
-- `com.heytap.health.oaf.impl.i#f(Node, boolean, String)` 是 OPPO 自己发起 PantaConnect `DeviceType.APPLE_WATCH + ConnectionType.GATT` 的入口；`g`、`b`、`d`、`e` 用于诊断/状态参照。
-- 发生断线后首轮等 **5 秒**；若尚未恢复才调用 OPPO 原生 `i.f(node, false, "OppoWatchBridge guard retry N")`。重试退避为 15、30、60、120、300 秒，最多 8 次；连线成功后计数清零。`bond reject` / `bond timeout` 不自动重试。
-- 守护不切蓝牙、不强停 OPPO 健康、不清数据、不调用 Root、不重启设备；OPPO 健康进程退出后守护也停止。`BleRelayMain` 那种小米 iPhone 唤醒实现没有被移植。
+### 已做的真机验证
 
-### 2. iPhone → OPPO（ANCS）
+- 出站空名单：`com.android.shell` 为 blocked，allowed/forced 不增加；勾选后同包 forced，同时真实抖音通知仍 blocked。
+- 入站空名单：iPhone 的 iQiyi、WorkBuddy 通知 blocked，未误展示；勾选 WorkBuddy 后下次 forced，用户确认 OPPO 只显示一次。
+- 双向同时开启且各有名单：本地 shell 测试通知送达 iPhone 一份；入站 WorkBuddy 展示后的 OPPO 自身出站回调为 `self=true result=false`，15 秒观察无后续级联、无重复。
+- Apple Watch 守护：亮屏断线与 `Dozing` 锁屏后均曾由守护调用原生入口恢复；未宣称覆盖重试耗尽、进程被杀、蓝牙关闭等所有情况。
 
-`com.oplus.linker` 的 `IPhoneConnectionManager` 收到 iPhone ANCS 通知后：
+## 安装与构建
 
-1. `SettingsUtils.getNotificationEnable(Context)` 检查总开关；
-2. `IPhoneNotificationManager.showAncsNotification` 内的 `getIosAppNotifyEnable(Context, appId)` 检查应用开关。
+实测环境为已 Root（KernelSU/Magisk）且安装支持 libxposed API 101 的 LSPosed；项目实测 LSPosed 2.2.3 / API 102。**请勿为此项目硬重启手机；临时 Root 或模块环境的重启策略由使用者自行确认。**
 
-实验开关 `notification_unlock` 打开时，只将这两处本地判断返回 true；后续仍调用 OPPO 原生的 `showAncsNotification`，由其解析/展示与映射应用图标、名称。不会凭空制造 iPhone 数据；关闭开关时保持原行为。
+APK 只声明 Android 13+ 的 `POST_NOTIFICATIONS` 权限，且仅在用户点击「发送本应用普通测试通知」时请求；不申请网络、蓝牙、存储或 Root 权限，不含常驻前台服务。安装后 LSPosed 中启用应用（桌面名 **汐渡**），作用域为：
 
-### 3. OPPO → iPhone
+- `com.heytap.health`（OPPO 健康）
+- `com.oplus.linker`（OPPO 互联）
 
-`IosNotificationListenerService.onNotificationPosted` 发往 iPhone 前检查：
+随后让目标进程重新加载模块（只重载受影响的应用进程即可）。之前的授权、名单与功能开关会随包名保留。默认安全配置为自动重连开、入站实验开、出站实验关、双向并行关；按需在界面调整。
 
-1. `IphoneRemotePhase2Helper.getEffectiveNotificationEnable(Context)`；
-2. `NotificationFromRemoteRepository.isAppEnabled(Context, pkg)`（本机 63 项候选包中实机仅 6 项启用）。
-
-实验开关 `outbound_unlock` 打开时只将这两处本地判断返回 true，然后交回 OPPO 原生监听器、媒体/进度/摘要等过滤和 `IPhoneAgent`。不会直接创建系统通知或绕过 iPhone/云端拒绝。为避免反馈环，OPPO 互联自身和本应用内部通知始终不强制送出。**两个通知实验目前互斥**，开启一个会自动关闭另一个；实现完整回环标记前不要绕过该限制。
-
-## 安装与使用
-
-环境：已 Root（KernelSU/Magisk）、支持 libxposed API 101 的 LSPosed；本项目实测 LSPosed 2.2.3 / API 102。APK 自身没有申请网络、蓝牙、存储、通知或 Root 权限，Root 仅由 LSPosed 环境提供。
-
-1. 安装构建后的 APK。
-2. LSPosed 启用 **OPLink-Bridge**。
-3. 作用域勾选 **OPPO 健康 `com.heytap.health`** 与 **OPPO 互联 `com.oplus.linker`**。
-4. 重载目标进程（仅重启目标应用或按需重启系统；没有刷机、改分区或修改厂商 APK）。
-5. 打开 **OPLink-Bridge** 应用，在四个页面查看连接状态、历史与控制三个开关：自动重连（默认开）、iPhone→OPPO 通知放行（实验）、OPPO→iPhone 通知放行（实验，与入站互斥）。
-6. 取消 Apple Watch 配对、关闭自动重连或撤销作用域即可停用对应功能。
-
-`BridgeProvider`（authority `org.oppobridge.watchbridge.bridge`）为跨 UID 状态/配置提供最小接口：读配置/写状态只接受 OPPO 健康或 OPPO 互联 UID，读界面快照/改设置/清历史只接受本应用 UID，其余 CRUD 不支持；不存储通知正文。历史为 SharedPreferences 内的有界 JSON 元数据。
-
-## 构建
-
-需要 JDK 17、Android SDK Platform 34、Build-Tools 34.0.0、Python 3，以及网络（首次获取唯一编译期依赖）。构建脚本直接调用 `javac → aapt2 → d8 → zip → zipalign → apksigner v3`，不依赖 Gradle。
+构建需要 JDK 17、Android SDK Platform 34、Build-Tools 34.0.0、Python 3。首次构建从 Maven Central 下载唯一的编译期依赖 `io.github.libxposed:api:101.0.1` AAR（SHA-256 `31ef4bd9d8e783354c0706ec29e5bd421011e73d20dbb01e08e9cf2658ba6047`），只提取 `classes.jar` 作 compileOnly，不打入 APK。脚本直接调用 `aapt2 compile/link → javac → d8 → 打包 → zipalign → apksigner v3`，不需要 Gradle。
 
 ```powershell
 $env:JAVA_HOME = 'C:\path\to\jdk-17'
@@ -91,19 +80,18 @@ $env:ANDROID_HOME = 'C:\path\to\android-sdk'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\app\build.ps1
 ```
 
-首次构建从 Maven Central 下载 `io.github.libxposed:api:101.0.1` 的 AAR（SHA-256 `31ef4bd9d8e783354c0706ec29e5bd421011e73d20dbb01e08e9cf2658ba6047`），只提取 `classes.jar` 作为 compileOnly，不打入 APK。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志已由 `.gitignore` 排除。脚本生成的是本地测试密钥；生产分发应使用维护者自己的受保护发布密钥。发布产物应在 Release/SHA-256 清单中单独给出。
+产物为 `app/dist/Tidecross-v0.8.0-alpha.apk`。`app/libs/`、`app/build/`、`app/dist/`、`app/keys/` 与日志被 `.gitignore` 排除。仓库只含自写源码、资源和文档；公开构建使用本地开发测试密钥，分发时请自行以受保护的发布密钥签署并公布校验值。
 
 ## 已知边界
 
-- 仅是对上述实际版本的互操作实现；类名、系统设置、进程布局或厂商策略变化可能导致失效，需重新分析实际 APK。
-- 连接守护只处理 OPPO 上层断连后的原生回连，不是射频/蓝牙防断链，不保证所有失败模式恢复；传输层失败、重试耗尽、OPPO 健康进程被杀、蓝牙关闭等未完全覆盖。
-- 通知实验只改变本机布尔判断。媒体、进度、group summary、未接/重复来电、部分短信等原生过滤仍存在；iPhone 未发送 ANCS、连接中断、远端版本/权限/服务策略不满足时仍可能不展示。
-- 默认仍保持两方向互斥；只有显式开启高级双向实验才允许同时运行。这次回环验证覆盖了 shell 与 WorkBuddy 的受控普通通知、OPPO 互联 17.25.6 与当前 iPhone；不保证所有应用/远端版本/通话或富媒体通知都没有自然回显，仍建议观察使用。已有**元数据级**历史、短窗口去重与按应用强制放行名单；仍没有完整通知内容历史、自定义图标包或按应用的原生白名单替换。
-- 没有实现也不声称支持原 MiLink Bridge 的通话录音、HFP 对话接续、短信、拨号器、折叠屏等小米专属能力；这些需要针对 ColorOS 组件重新评估。
-- 没有对用户设备进行动态测试之外的恶意软件/安全认证；使用 Root、LSPosed 与实验 Hook 有系统稳定性风险，请自行备份并仅在备用环境尝试。
+- 通知实验只改变 OPPO 本机布尔判断，不改变媒体/进度/摘要/未接来电等原生过滤，不保证 iPhone 未发 ANCS、连接中断或云端拒绝时能展示；不做完整通知正文历史、自定义图标包、原生白名单整表替换。
+- 未实现或声称支持 MiLink Bridge 的 HFP 录音/续接、短信、拨号器、折叠屏等小米专属能力。
+- 流体云官方接入仍受 OPPO 服务资格、模板与版本策略约束；本仓库没有申请到该资格，也没有伪造系统实况通知。
+- 汐光玻璃为自绘材质；底栏模糊是应用内实时采样重绘，不是 OPPO 私有的玻璃 API，也未对所有主题、动态壁纸、旋转与外屏做回归。
+- 仅针对上述实际版本完成验证；未做安全性认证。Root、LSPosed 与实验 Hook 存在系统稳定性风险，请先备份并仅在备用环境尝试。
 
 ## 来源与许可
 
-- 本项目为独立重写：代码由本次项目新写，仅参考公开行为与互操作接口；分析过程中查看过 QinWuse/MiLinkBridge 的行为和说明，因此它不是法律意义上的隔离 clean-room 项目。原 MiLink Bridge 为 All Rights Reserved；本仓库不包含其源码或资源。
-- OPPO / Apple / Xiaomi / LSPosed / libxposed 等名称或商标归各自权利人；本项目非官方，不包含任何厂商 APK、反编译代码或用户数据。
-- 本项目自有代码采用 **GNU General Public License v3.0 only（GPL-3.0-only）**，完整条款见 `LICENSE`。该许可仅覆盖本项目作者有权许可的原创部分，不覆盖任何厂商闭源软件、第三方商标或原 MiLink Bridge 的代码/资源。
+本项目是参考公开行为与互操作接口的独立重写；核查阶段查看过 QinWuse/MiLinkBridge 的行为/说明，因此不是法律意义上的隔离 clean-room 项目。原 MiLink Bridge 为 All Rights Reserved；本仓库不包含其代码或资源。OPPO、Apple、Xiaomi、LSPosed、libxposed 等名称或商标归各自权利人所有。自有代码以 **GNU General Public License v3.0 only（GPL-3.0-only）** 发布，完整条款见 `LICENSE`。
+
+OPPO 公开文档参考：[SeedlingSupportSDK 接入指南](https://open.oppomobile.com/documentation/page/info?id=12719)、[流体云模板](https://open.oppomobile.com/documentation/page/info?id=12658)、[服务接入指南](https://open.oppomobile.com/documentation/page/info?id=13572)。

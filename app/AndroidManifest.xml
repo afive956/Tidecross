@@ -2,11 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.oppobridge.diagnostic">
 
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
 
     <application
         android:allowBackup="false"
-        android:label="OPLink-Bridge"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="汐渡"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".DiagnosticActivity"

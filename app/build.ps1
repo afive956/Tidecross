@@ -65,9 +65,9 @@ $classesDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'class
 $dexDir = New-Item -ItemType Directory -Force -Path (Join-Path $build 'dex')
 $dist = New-Item -ItemType Directory -Force -Path (Join-Path $project 'dist')
 
-$versionName = '0.7.1'
-$versionCode = 14
-$artifact = "OPPO-WatchBridge-v$versionName-alpha.apk"
+$versionName = '0.8.0'
+$versionCode = 15
+$artifact = "Tidecross-v$versionName-alpha.apk"
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Recurse -Filter '*.java' | ForEach-Object { $_.FullName })
 if ($sources.Count -eq 0) { throw 'No Java sources found.' }
 Write-Host "Compiling $($sources.Count) Java source files against Android API 34 and compile-only libxposed API 101..."
@@ -75,7 +75,11 @@ Write-Host "Compiling $($sources.Count) Java source files against Android API 34
 if ($LASTEXITCODE -ne 0) { throw "javac failed: $LASTEXITCODE" }
 
 $resApk = Join-Path $build 'resources.apk'
-& (Join-Path $buildTools 'aapt2.exe') link -o $resApk --manifest (Join-Path $project 'AndroidManifest.xml') -I $androidJar --min-sdk-version 34 --target-sdk-version 34 --version-code $versionCode --version-name $versionName
+$resZip = Join-Path $build 'compiled_res.zip'
+$resDir = Join-Path $project 'res'
+& (Join-Path $buildTools 'aapt2.exe') compile --dir $resDir -o $resZip
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed: $LASTEXITCODE" }
+& (Join-Path $buildTools 'aapt2.exe') link -o $resApk -R $resZip --manifest (Join-Path $project 'AndroidManifest.xml') -I $androidJar --min-sdk-version 34 --target-sdk-version 34 --version-code $versionCode --version-name $versionName
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed: $LASTEXITCODE" }
 
 $classFiles = @(Get-ChildItem -LiteralPath $classesDir.FullName -Recurse -Filter '*.class' | ForEach-Object { $_.FullName })
